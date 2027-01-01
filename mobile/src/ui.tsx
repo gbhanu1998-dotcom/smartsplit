@@ -116,6 +116,7 @@ export function Cover({ color, height, art, top, children, dock, tab, refresh }:
       <View style={{ height: height + i.top, overflow: 'hidden' }}><View style={[StyleSheet.absoluteFill, { top: i.top }]} pointerEvents="none">{art}</View><View style={{ paddingTop: i.top + 12, paddingHorizontal: 16 }}>{top}</View></View>
       <View style={{ flexGrow: 1, backgroundColor: c.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 16, paddingTop: 20, paddingBottom: dock || tab ? 24 : i.bottom + 24, gap: 12 }}>{children}</View>
     </ScrollView>
+    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: i.top, backgroundColor: color }} pointerEvents="none" />
     {dock && <Dock>{dock}</Dock>}
   </KeyboardAvoidingView>
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ScrollView, TextInput, View, KeyboardAvoidingView, Pressable } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
+import { openAuthSessionAsync } from 'expo-web-browser'
 import { Button, Cover, Field, Icon, Link, Logo, Ribbon, Round, Say, T, useAction, useApp, User } from './ui'
 
 type Done = (token: string, user: User) => Promise<void>
@@ -10,6 +11,14 @@ const Hero = () => <Svg width="100%" height="100%" viewBox="0 0 390 420" preserv
 export function Login({ onDone, notice }: { onDone: Done; notice: string }) {
   const { api, c } = useApp(), i = useSafeAreaInsets(), a = useAction()
   const [email, setEmail] = useState(''), [step, setStep] = useState<'email' | 'code' | 'name'>('email'), [fresh, setFresh] = useState<{ token: string; user: User } | null>(null)
+  // the button shows by itself once the server has Google's ID
+  const [google, setGoogle] = useState(false)
+  useEffect(() => { api('/health').then(h => setGoogle(!!h.google)).catch(() => {}) }, [api])
+  const withGoogle = () => a.run(async () => {
+    const s = await api('/login/google/start', 'POST'), back = await openAuthSessionAsync(s.url, 'smartsplit://google'), token = back.type === 'success' && /[?&]token=([^&]+)/.exec(back.url)?.[1]
+    if (!token) throw new Error('Google sign-in was not finished. Try again, or use your email.')
+    const u = await api('/login/google', 'POST', { credential: decodeURIComponent(token), secret: s.secret }); await onDone(u.token, u.user)
+  })
   const send = () => a.run(async () => { await api('/login/code', 'POST', { email }); setStep('code') })
   if (step === 'name' && fresh) return <Name onDone={onDone} s={fresh} />
   if (step === 'code') return <Code email={email.trim()} back={() => { a.setError(''); setStep('email') }} onDone={async r => { if (r.fresh) { setFresh(r); setStep('name') } else await onDone(r.token, r.user) }} />
@@ -21,8 +30,10 @@ export function Login({ onDone, notice }: { onDone: Done; notice: string }) {
       <View style={{ backgroundColor: c.sheet, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 24, paddingTop: 30, paddingBottom: i.bottom + 28, gap: 14 }}>
         <T w="bold" size={34}>Spend together.{'\n'}Settle smarter.</T>
         {!typed && (a.error || notice) ? <Say kind={a.error ? 'bad' : 'warn'} icon={a.error ? undefined : 'lock'} text={a.error || notice} /> : <T tone="mute">Split trips, rent and dinners with friends. No ads, no daily limit.</T>}
+        {google && <><Pressable accessibilityRole="button" disabled={a.busy} onPress={withGoogle} style={({ pressed }) => ({ height: 54, borderRadius: 16, borderWidth: 1.5, borderColor: c.field, backgroundColor: c.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, opacity: pressed || a.busy ? 0.6 : 1 })}><View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: c.tint, alignItems: 'center', justifyContent: 'center' }}><T w="bold" size={14} tone="link">G</T></View><T w="semi">Continue with Google</T></Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><View style={{ flex: 1, height: 1, backgroundColor: c.line }} /><T size={14} tone="mute">or use your email</T><View style={{ flex: 1, height: 1, backgroundColor: c.line }} /></View></>}
         <Field label="Email" value={email} onChangeText={v => { setEmail(v); if (a.error) a.setError('') }} error={typed ? a.error + (a.error.includes('does not') ? '. Check for a typo.' : '') : ''} placeholder="you@gmail.com" autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" returnKeyType="go" onSubmitEditing={send} />
-        <Button label={a.busy ? 'Sending your code' : a.error && !typed ? 'Try again' : 'Continue'} busy={a.busy} onPress={send} />
+        <Button label={a.busy ? 'One moment' : a.error && !typed ? 'Try again' : 'Continue'} busy={a.busy} onPress={send} />
         <T size={14} tone="mute" center>New here? The same button creates your account.</T>
       </View>
     </ScrollView>
