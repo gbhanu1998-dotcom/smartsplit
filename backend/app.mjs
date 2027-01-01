@@ -4,7 +4,6 @@ import nodemailer from 'nodemailer'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes, randomInt, createHash, timingSafeEqual } from 'node:crypto'
 import { Bad, need, googleClaims, split, debts, apportion, nextDate } from './logic.mjs'
-import logo from './logo.mjs'
 
 // bigint and SUM() come back as strings by default; every amount here is far below 2^53
 pg.types.setTypeParser(20, Number); pg.types.setTypeParser(1700, Number)
@@ -250,8 +249,13 @@ export const mailer = {
     await nodemailer.createTransport({ service: 'gmail', auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } })
       .sendMail({ from: `SmartSplit <${process.env.SMTP_USER}>`, to, subject: `Your SmartSplit security code: ${code}`,
         text: `Use this code to sign in to SmartSplit: ${code}\n\nThis code expires in 10 minutes. If you did not request it, you can safely ignore this email.`,
-        html: `<div style="font-family:Inter,Arial,sans-serif;font-size:16px;line-height:1.5;color:#111111;max-width:480px;padding:24px"><img src="cid:logo" width="56" height="56" alt="SmartSplit" style="border-radius:12px"><p>Use this code to sign in to <b>SmartSplit</b>:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px">${code}</p><p>This code expires in 10 minutes. If you did not request it, you can safely ignore this email.</p></div>`,
-        attachments: [{ filename: 'smartsplit.png', content: logo, encoding: 'base64', cid: 'logo' }] })
+        html: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;border:1px solid #e3e8f1;border-radius:16px;border-collapse:separate;overflow:hidden;background:#ffffff;font-family:Inter,Arial,sans-serif;color:#0b1f44;font-size:15px;line-height:1.5">
+<tr><td style="background:#0b1f44;color:#ffffff;padding:14px 20px;font-size:18px;font-weight:700">Smart<span style="color:#60a5fa">Split</span></td></tr>
+<tr><td style="padding:20px 20px 0">Use this code to sign in:</td></tr>
+<tr><td style="padding:12px 20px"><div style="background:#e6eefe;border-radius:12px;padding:14px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px">${code}</div></td></tr>
+<tr><td style="padding:0 20px 18px;color:#52607a;font-size:13px">This code expires in <b>10 minutes</b>.</td></tr>
+<tr><td style="border-top:1px solid #e3e8f1;background:#f5f7fb;padding:12px 20px;color:#52607a;font-size:12px">If you did not request it, you can safely ignore this email.</td></tr>
+</table>` })
   },
 }
 const profile = id => one('SELECT id,name,email,phone,upi,currency FROM users WHERE id=?', id)
