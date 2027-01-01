@@ -104,6 +104,7 @@ export function Page({ head, children, dock, refresh, tab }: { head: ReactNode; 
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: i.top + 12, paddingHorizontal: 16, paddingBottom: (dock || tab ? 24 : i.bottom + 24), gap: 12 }} refreshControl={refresh && <RefreshControl refreshing={false} onRefresh={refresh.go} tintColor={c.link} />}>
       {head}{children}
     </ScrollView>
+    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: i.top, backgroundColor: c.bg }} pointerEvents="none" />
     {dock && <Dock>{dock}</Dock>}
   </KeyboardAvoidingView>
 }
