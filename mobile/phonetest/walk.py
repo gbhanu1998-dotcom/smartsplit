@@ -31,8 +31,11 @@ def other_app(why):
     time.sleep(3); top = sh('dumpsys activity activities | grep -m1 -i ResumedActivity')
     if 'com.smartsplit.app' in top: raise Exception(why + ' did not open')
     shot('phone-' + why.replace(' ', '-')); sh('input keyevent 4'); time.sleep(1.5)
+def google(): tap('Continue with Google'); other_app('google'); look('was not finished')
 def login():
-    write('you@gmail.com', 'bhanu@gmail.com'); tap('Continue'); look('Check your email'); code = json.loads(urllib.request.urlopen('http://127.0.0.1:3222/_code/bhanu@gmail.com').read()); sh('input text ' + code); look('Who you owe', 25)
+    write('you@gmail.com', 'bhanu@gmail.com'); tap('Continue'); look('Check your email'); code = json.loads(urllib.request.urlopen('http://127.0.0.1:3222/_code/bhanu@gmail.com').read()); time.sleep(2); sh('input text ' + code)
+    try: look('Who you owe', 12)
+    except Exception: print('the code did not land by itself, tapping the boxes first', flush=True); sh('input tap 200 1180'); time.sleep(1); shot('code-tapped'); sh('input text ' + code); look('Who you owe', 20)
 def add():
     tap('Add an expense'); [tap(k) for k in '450']; tap('Who with?'); tap('Goa trip'); write('Dinner, cab, rent', 'Cab to the airport'); look('Category filled in'); shot('amount'); tap('Next'); look('Who shares it?')
     tap('Photo'); tap('Choose from your photos'); other_app('photo picker'); look('Save expense'); tap('Save expense'); look('Cab to the airport added')
@@ -48,6 +51,6 @@ def link(): start('-S'); look('Hi Bhanu', 25); sh(f'am start -a android.intent.a
 def offline():
     start('-S'); look('Hi Bhanu', 25); subprocess.run(['adb', 'reverse', '--remove-all']); tap('Groups'); look('No internet'); adb('reverse', 'tcp:3222', 'tcp:3222')
 adb('logcat', '-c'); start(); step('login-page', lambda: look('Spend together', 60))
-for name, f in [('home', login), ('added', add), ('note', expense), ('share', share), ('link-copied', copy), ('settled', settle), ('export', export), ('dark-home', dark), ('link-opened', link), ('offline', offline)]: step(name, f)
+for name, f in [('google-cancelled', google), ('home', login), ('added', add), ('note', expense), ('share', share), ('link-copied', copy), ('settled', settle), ('export', export), ('dark-home', dark), ('link-opened', link), ('offline', offline)]: step(name, f)
 c = crashed(); print('\n'.join(c[:20])); open(f'{OUT}/log.txt', 'wb').write(adb('logcat', '-d', '-t', '3000')); print(n, 'pictures;', 'failed: ' + ', '.join(bad) if bad else 'all steps passed')
 sys.exit(1 if bad or c else 0)

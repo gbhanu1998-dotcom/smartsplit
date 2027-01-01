@@ -5,6 +5,7 @@ const B = new URL('../../backend/', import.meta.url).pathname, express = createR
 const { migrate } = await import(B + 'migrate.mjs'); await migrate()
 const { app, mailer } = await import(B + 'app.mjs')
 export const inbox = {}; mailer.send = async (to, code) => { inbox[to] = code; console.log('CODE', to, code) }
+process.env.GOOGLE_CLIENT_ID = 'test' // shows the button; Google itself says no
 const web = express()
 web.get('/_code/:e', (q, r) => r.json(inbox[q.params.e] || ''))
 web.use(app)
