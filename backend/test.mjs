@@ -1,6 +1,6 @@
 // needs a throwaway Postgres: sh pgtest.sh
 import assert from 'node:assert/strict'
-import { randomUUID as id } from 'node:crypto'
+import { randomUUID as id, generateKeyPairSync, createSign } from 'node:crypto'
 import pg from 'pg'
 process.env.CRON_SECRET = 'cron-secret'; delete process.env.SMTP_USER; delete process.env.FCM_SERVICE_ACCOUNT
 const errors = []; console.error = e => errors.push(String(e?.stack || e))
@@ -10,7 +10,7 @@ await sql("CREATE TABLE users(id int, name text); INSERT INTO users VALUES(1,'fr
 const { migrate } = await import('./migrate.mjs')
 assert.deepEqual(await migrate(), ['001_clean_start.sql']); assert.deepEqual(await migrate(), [])
 assert.equal((await sql('SELECT name FROM old_v1.users'))[0].name, 'from the old version') // moved aside, not lost
-const { app, mailer, close, audit } = await import('./app.mjs'), { push } = await import('./push.mjs'), { nextDate, settle } = await import('./logic.mjs')
+const { app, mailer, close, audit, certs } = await import('./app.mjs'), { push } = await import('./push.mjs'), { nextDate, settle } = await import('./logic.mjs')
 const inbox = {}, phones = []; mailer.send = async (to, code) => { inbox[to] = code }; push.test = true; push.send = async m => { phones.push(...m); return m.filter(x => x.token === 'gone').map(x => x.token) }
 const server = app.listen(0); await new Promise(r => server.on('listening', r))
 const base = `http://127.0.0.1:${server.address().port}`; let pass = 0; const fails = [], hit = new Set(), net = { ip: '1.1.1.1' }
@@ -40,8 +40,22 @@ net.ip = 'flood'; let got = 0; for (let i = 0; i < 33; i++) got += (await call(n
 check('one network stops at 30 a day', got === 30, got); net.ip = 'other'; await is('others still get codes', 200, null, 'POST', '/login/code', { email: 'ok@q.in' })
 check('no plain codes or sessions stored', !(await sql('SELECT code_hash h FROM login_codes UNION SELECT token_hash FROM sessions')).some(r => r.h.length !== 64))
 await is('google off until set up', 400, null, 'POST', '/login/google', {}); await is('old app is told to update', 426, me, 'GET', '/home', null, { 'x-app': '3' }); await is('no login', 401, { token: 'x' }, 'GET', '/home')
+// Google: our own key stands in for Google's
+{ const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 }), b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url'); certs.at = Date.now() + 1e9; certs.keys = [{ ...publicKey.export({ format: 'jwk' }), kid: 'k' }]
+  const sign = (c, alg = 'RS256') => { const t = b64({ alg, kid: 'k' }) + '.' + b64({ iss: 'https://accounts.google.com', aud: 'our-app', exp: Date.now() / 1000 + 600, sub: 'g1', email: 'gita@gmail.com', email_verified: true, name: 'Gita', ...c }); return t + '.' + createSign('RSA-SHA256').update(t).sign(privateKey, 'base64url') }
+  await is('google start off until set up', 400, null, 'POST', '/login/google/start'); process.env.GOOGLE_CLIENT_ID = 'our-app'
+  const s = await is('google start', 200, null, 'POST', '/login/google/start'), u = new URL(s.url), nonce = u.searchParams.get('nonce'), go = (c, secret = s.secret) => call(null, 'POST', '/login/google', { credential: sign({ nonce, ...c }), secret })
+  check('google comes back to us', u.host === 'accounts.google.com' && u.searchParams.get('redirect_uri') === base + '/google/back' && !s.url.includes(s.secret))
+  const back = async body => (await fetch(base + '/google/back', { method: 'POST', redirect: 'manual', body: new URLSearchParams(body) })).headers.get('location')
+  check('answer goes to the app', await back({ id_token: 'a.b.c' }) === 'smartsplit://google?token=a.b.c'); check('cancelled goes to the app', await back({ error: 'access_denied' }) === 'smartsplit://google')
+  const g = await go({}); check('google login', g.s === 200 && g.j.fresh && g.j.user.name === 'Gita'); check('google again', (await go({ email: 'new@gmail.com' })).j.user.id === g.j.user.id)
+  for (const [n, c, x] of [['other phone', {}, 'guess'], ['no secret', {}, null], ['another app', { aud: 'x' }], ['expired', { exp: 1 }], ['not google', { iss: 'x' }], ['unverified mail', { email_verified: false }], ['no nonce', { nonce: undefined }]]) check('google refuses ' + n, (await go(c, x === undefined ? s.secret : x)).s === 401)
+  check('google joins a gmail account', (await go({ sub: 'g2', email: (await login('Hari', 'hari@gmail.com')).user.email })).s === 200); await login('Ina', 'ina@work.in'); check('google does not take over other mail', (await go({ sub: 'g3', email: 'ina@work.in' })).s === 409)
+  delete process.env.GOOGLE_CLIENT_ID }
 const tmp = await login('Tmp'); await is('logout', 200, tmp, 'POST', '/logout'); await is('dead after logout', 401, tmp, 'GET', '/me')
 await says('mobile', '10 digit', me, 'PATCH', '/me', { phone: '12' }); await is('mobile ok', 200, ravi, 'PATCH', '/me', { phone: '+91 98765 43210' }); await is('empty name', 400, me, 'PATCH', '/me', { name: ' ' })
+
+for (const [path, has] of [['/', 'Google account'], ['/privacy', 'Delete account']]) { const r = await fetch(base + path), t = await r.text(); check('web page ' + path, r.status === 200 && r.headers.get('content-type').includes('html') && t.includes(has)) }
 
 // ---- friends and groups
 await is('add by mobile', 200, me, 'POST', '/friends', { phone: '9876543210' }); await says('twice', 'already your friend', me, 'POST', '/friends', { email: 'ravi@q.in' }); await says('self', 'That is you', me, 'POST', '/friends', { email: 'bhanu@q.in' }); await is('unknown mobile', 404, me, 'POST', '/friends', { phone: '9000000000' })

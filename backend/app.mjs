@@ -4,7 +4,7 @@ import nodemailer from 'nodemailer'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes, randomInt, randomUUID, createHash, timingSafeEqual } from 'node:crypto'
 import { Bad, need, googleClaims, split, settle, simplify, nextDate } from './logic.mjs'
-import { linkPage } from './page.mjs'
+import { homePage, linkPage, privacyPage } from './page.mjs'
 import { push, wording, KINDS } from './push.mjs'
 
 // bigint and SUM() come back as strings by default; every amount here is far below 2^53. Days stay "YYYY-MM-DD"
@@ -249,7 +249,7 @@ async function session(user_id) {
   await all("INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(:t, :user_id, now() + interval '90 days')", { t: hash(t), user_id })
   return { token: t, user: await profile(user_id) }
 }
-let certs = { at: 0, keys: [] }
+export let certs = { at: 0, keys: [] }
 async function googleKeys() {
   if (Date.now() - certs.at > 36e5) {
     try { certs = { at: Date.now(), keys: (await (await fetch('https://www.googleapis.com/oauth2/v3/certs', { signal: AbortSignal.timeout(8000) })).json()).keys } }
@@ -263,7 +263,8 @@ const routes = []
 const on = (method, path, fn, { open, raw } = {}) => routes.push({ method, path, fn, open, raw })
 
 on('GET', '/health', () => ({ app: 'smartsplit', ok: true, version: 2, google: process.env.GOOGLE_CLIENT_ID || '' }), { open: true })
-on('GET', '/privacy', () => ({ text: 'SmartSplit stores your name, email, optional mobile number, and the groups, expenses, payments, notes and receipt photos you add. People you share a group or expense with see your name and email. Anyone with an expense link sees that one expense with first names only. Nothing is sold or used for ads. Delete your account from Profile: your name, email and mobile number are removed, and past expenses stay for the others under "Deleted user".' }), { open: true })
+on('GET', '/', () => homePage, { open: true })
+on('GET', '/privacy', () => privacyPage, { open: true })
 
 // ---- sign in ----
 on('POST', '/login/code', async ({ b, network }) => {
@@ -293,9 +294,18 @@ on('POST', '/login/verify', async ({ b }) => {
     return { ...await session(id), fresh }
   })
 }, { open: true, raw: true })
+// The app opens Google in the browser. Google answers to /google/back, which hands the answer to the app.
+// Only the phone that started has the secret, so an answer caught by another app or sent to another phone is useless.
+on('POST', '/login/google/start', async ({ origin }) => {
+  const client_id = process.env.GOOGLE_CLIENT_ID; need(client_id, 'Google sign-in is not set up yet')
+  const secret = randomBytes(32).toString('base64url')
+  return { secret, url: 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id, redirect_uri: origin + '/google/back', response_type: 'id_token', response_mode: 'form_post', scope: 'openid email profile', nonce: hash(secret), prompt: 'select_account' }) }
+}, { open: true, raw: true })
+on('POST', '/google/back', async ({ b }) => ({ redirect: 'smartsplit://google' + (b.id_token ? '?token=' + encodeURIComponent(b.id_token) : '') }), { open: true, raw: true })
 on('POST', '/login/google', async ({ b }) => {
   const id = process.env.GOOGLE_CLIENT_ID; need(id, 'Google sign-in is not set up yet')
   const c = googleClaims(b.credential, id, await googleKeys())
+  need(c.nonce === hash(String(b.secret)), 'Google sign-in could not be verified', 401)
   return tx(async () => {
     const known = await one('SELECT id FROM users WHERE google_sub=:s', { s: c.sub })
     if (known) return { ...await session(known.id), fresh: false }
@@ -624,6 +634,7 @@ on('GET', '/cron', async ({ bearer }) => {
 
 export const app = express()
 app.disable('x-powered-by')
+app.use('/google/back', express.urlencoded({ extended: false, limit: '20kb' }))
 app.use(express.json({ limit: '1mb', type: () => true }))
 for (const r of routes) app[r.method.toLowerCase()](r.path, async (req, res) => {
   const p = Object.entries(req.params).map(([k, v]) => k === 'token' ? v : /^\d{1,9}$/.test(v) ? Number(v) : NaN)
@@ -634,10 +645,11 @@ for (const r of routes) app[r.method.toLowerCase()](r.path, async (req, res) => 
   need(r.open || me, 'Please log in again', 401)
   const b = req.body ?? {}; need(typeof b === 'object' && !Array.isArray(b), 'Bad request')
   // Vercel sets x-real-ip itself, so a caller cannot fake it there
-  const go = () => r.fn({ me, token, bearer, p, q: req.query, b, network: hash(String(req.headers['x-real-ip'] || req.socket.remoteAddress)) })
+  const go = () => r.fn({ me, token, bearer, p, q: req.query, b, origin: `${req.headers['x-forwarded-proto'] || req.protocol}://${req.headers.host}`, network: hash(String(req.headers['x-real-ip'] || req.socket.remoteAddress)) })
   const out = await (r.raw || r.method === 'GET' ? go() : tx(go))
   res.set('cache-control', 'no-store')
-  if (out?.html) res.status(out.status).set({ 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:" }).type('html').send(out.html)
+  if (out?.redirect) res.redirect(303, out.redirect)
+  else if (out?.html) res.status(out.status).set({ 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:" }).type('html').send(out.html)
   else res.json(out)
 })
 app.use((req, res) => res.status(404).json({ error: 'Not found' }))
