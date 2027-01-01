@@ -1,4 +1,5 @@
 {
+  "regions": ["sin1"],
   "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
   "crons": [{ "path": "/cron", "schedule": "30 18 * * *" }]
 }
