@@ -65,36 +65,27 @@ export function simplify(nets) {
   return out
 }
 
-// entries: [{payers:[{user_id,amount}], shares:[{user_id,amount}]}] ; returns debts for one currency
-export function debts(entries, simplified) {
-  const net = e => {
-    const m = new Map()
-    for (const p of e.payers) m.set(p.user_id, (m.get(p.user_id) || 0) + p.amount)
-    for (const s of e.shares) m.set(s.user_id, (m.get(s.user_id) || 0) - s.amount)
-    return m
-  }
+// rows: [{debtor, creditor, amount}] of one group and currency. Returns who pays whom.
+export function settle(rows, simplified) {
+  const sum = new Map(), add = (k, v) => sum.set(k, (sum.get(k) || 0) + v)
   if (simplified) {
-    const all = new Map()
-    for (const e of entries) for (const [u, v] of net(e)) all.set(u, (all.get(u) || 0) + v)
-    return simplify(all)
+    for (const r of rows) { add(r.creditor, r.amount); add(r.debtor, -r.amount) }
+    return simplify(sum)
   }
-  const pair = new Map() // "low:high" -> what low owes high
-  for (const e of entries) for (const d of simplify(net(e))) {
-    const flip = d.from > d.to, k = flip ? `${d.to}:${d.from}` : `${d.from}:${d.to}`
-    pair.set(k, (pair.get(k) || 0) + (flip ? -d.amount : d.amount))
-  }
-  return [...pair].filter(([, v]) => v).map(([k, v]) => {
+  for (const r of rows) r.debtor < r.creditor ? add(`${r.debtor}:${r.creditor}`, r.amount) : add(`${r.creditor}:${r.debtor}`, -r.amount)
+  return [...sum].filter(([, v]) => v).map(([k, v]) => {
     const [a, b] = k.split(':').map(Number)
     return v > 0 ? { from: a, to: b, amount: v } : { from: b, to: a, amount: -v }
   })
 }
 
-export function nextDate(date, every) {
+// "day" is the day the repeat started on, so 31 January goes to 28 February and back to 31 March
+export function nextDate(date, every, day = Number(date.slice(8))) {
   const [y, m, d] = date.split('-').map(Number)
   if (every === 'weekly') return new Date(Date.UTC(y, m - 1, d + 7)).toISOString().slice(0, 10)
   const months = every === 'yearly' ? 12 : 1
   const last = new Date(Date.UTC(y, m - 1 + months + 1, 0)).getUTCDate()
-  return new Date(Date.UTC(y, m - 1 + months, Math.min(d, last))).toISOString().slice(0, 10)
+  return new Date(Date.UTC(y, m - 1 + months, Math.min(day, last))).toISOString().slice(0, 10)
 }
 
 // Google ID token: RS256 signature, audience, issuer, expiry and a verified email

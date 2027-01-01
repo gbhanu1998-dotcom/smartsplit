@@ -1,197 +1,130 @@
-// needs a throwaway Postgres: DATABASE_URL=postgres://... node test.mjs
-delete process.env.ANTHROPIC_API_KEY; process.env.CRON_SECRET = 'cron-secret'
-const logs = []; console.error = e => { logs.push(String(e?.message || e)); process.stderr.write('ERR ' + (e?.stack || e) + '\n') }
-const { app, mailer, init, close } = await import('./app.mjs')
-const inbox = {}; mailer.send = async (to, code) => { inbox[to] = code }
-await init()
+// needs a throwaway Postgres: sh pgtest.sh
+import assert from 'node:assert/strict'
+import { randomUUID as id } from 'node:crypto'
+import pg from 'pg'
+process.env.CRON_SECRET = 'cron-secret'; delete process.env.SMTP_USER; delete process.env.FCM_SERVICE_ACCOUNT
+const errors = []; console.error = e => errors.push(String(e?.stack || e))
+const db = new pg.Client(process.env.DATABASE_URL); await db.connect()
+const sql = async (s, a) => (await db.query(s, a)).rows
+await sql("CREATE TABLE users(id int, name text); INSERT INTO users VALUES(1,'from the old version')"); await sql('CREATE TABLE settlements(id int)')
+const { migrate } = await import('./migrate.mjs')
+assert.deepEqual(await migrate(), ['001_clean_start.sql']); assert.deepEqual(await migrate(), [])
+assert.equal((await sql('SELECT name FROM old_v1.users'))[0].name, 'from the old version') // moved aside, not lost
+const { app, mailer, close, audit } = await import('./app.mjs'), { push } = await import('./push.mjs'), { nextDate, settle } = await import('./logic.mjs')
+const inbox = {}, phones = []; mailer.send = async (to, code) => { inbox[to] = code }; push.test = true; push.send = async m => { phones.push(...m); return m.filter(x => x.token === 'gone').map(x => x.token) }
 const server = app.listen(0); await new Promise(r => server.on('listening', r))
-const base = `http://127.0.0.1:${server.address().port}`
-let pass = 0; const fails = []
+const base = `http://127.0.0.1:${server.address().port}`; let pass = 0; const fails = [], hit = new Set(), net = { ip: '1.1.1.1' }
 const check = (name, ok, extra = '') => ok ? pass++ : fails.push(`${name} ${extra}`)
-const hit = new Set()
-async function call(t, method, path, b, raw) {
-  hit.add(method + ' ' + path.split('?')[0].replace(/\/\d+/g, '/:id'))
-  try {
-    const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${t}` }, body: raw ?? (b && JSON.stringify(b)) })
-    return { s: r.status, j: await r.json() }
-  } catch (e) { return { s: 0, j: { error: e.cause?.code || e.message } } }
+async function call(u, method, path, b, h = {}) {
+  hit.add(method + ' ' + path.split('?')[0].replace(/\/\d+/g, '/:id').replace(/\/[\w-]{22}$/, '/:token'))
+  const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${u?.token || ''}`, 'x-app': '4', 'x-real-ip': net.ip, ...h }, body: b && JSON.stringify(b) })
+  const t = await r.text(); let j; try { j = JSON.parse(t) } catch { j = t } return { s: r.status, j }
 }
 const is = async (name, want, ...a) => { const r = await call(...a); check(name, r.s === want, `[got ${r.s} ${r.j.error || ''}, want ${want}]`); return r.j }
-const login = async (email, name) => { await call('', 'POST', '/login/code', { email }); return (await call('', 'POST', '/login/verify', { email, name, code: inbox[email] })).j }
-const user = n => login(`${n}@q.in`, n)
-const [a, b, c, z] = [await user('a'), await user('b'), await user('c'), await user('z')]
-const [A, B, C] = [a, b, c].map(u => u.user.id), T = a.token
-const grp = async (name, ids = [B, C]) => { for (const e of ['b', 'c']) await call(T, 'POST', '/friends', { email: e + '@q.in' }); return (await call(T, 'POST', '/groups', { name, currency: 'INR', member_ids: ids })).j }
-const P = (...ids) => ids.map(user_id => ({ user_id }))
-const X = (g, o = {}) => ({ group_id: g?.id ?? null, description: 'x', amount: 3000, currency: 'INR', date: '2026-12-01', split_type: 'equal', people: P(A, B, C), ...o })
-const g = await grp('Main')
+const says = async (name, want, ...a) => { const r = await call(...a); check(name, r.j.error?.includes(want), `[got "${r.j.error}"]`) }
+const login = async (n, e = n + '@q.in') => { net.ip = n; const k = await call(null, 'POST', '/login/code', { email: e }); if (k.s !== 200) process.stderr.write(JSON.stringify(k) + '\n'); const r = await call(null, 'POST', '/login/verify', { email: e, code: inbox[e.toLowerCase()] }); if (r.s !== 200) { process.stderr.write(JSON.stringify(r) + errors.join('\n')); process.exit(1) } const j = r.j; await call(j, 'PATCH', '/me', { name: n }); return { ...j, id: j.user.id } }
+const today = new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10)
 
-// accounts
-await is('health', 200, '', 'GET', '/health')
-await is('bad email', 400, '', 'POST', '/login/code', { email: 'nope' })
-await is('code sent', 200, '', 'POST', '/login/code', { email: 'n@q.in' })
-check('code is 6 digits', /^\d{6}$/.test(inbox['n@q.in']))
-await is('resend too soon', 429, '', 'POST', '/login/code', { email: 'n@q.in' })
-const wrong = inbox['n@q.in'] === '000000' ? '111111' : '000000'
-for (let i = 0; i < 5; i++) await is('wrong code ' + i, 401, '', 'POST', '/login/verify', { email: 'n@q.in', code: wrong })
-await is('right code after 5 wrong tries is dead', 401, '', 'POST', '/login/verify', { email: 'n@q.in', code: inbox['n@q.in'] })
-await call('', 'POST', '/login/code', { email: 'once@q.in' })
-await is('code works', 200, '', 'POST', '/login/verify', { email: 'ONCE@q.in', code: inbox['once@q.in'] })
-await is('code works once', 401, '', 'POST', '/login/verify', { email: 'once@q.in', code: inbox['once@q.in'] })
-await is('password login is gone', 404, '', 'POST', '/login', { email: 'a@q.in', password: 'x' })
-await is('me', 200, T, 'GET', '/me')
-await is('bad upi', 400, T, 'PATCH', '/me', { upi: 'x' })
-await is('bad currency', 400, T, 'PATCH', '/me', { currency: 'rupee' })
-const tmp = await login('tmp@q.in', 'tmp')
-await is('logout', 200, tmp.token, 'POST', '/logout'); await is('token dead after logout', 401, tmp.token, 'GET', '/me')
-await is('set mobile', 200, b.token, 'PATCH', '/me', { phone: '+91 98765 43210' })
-await is('bad mobile', 400, b.token, 'PATCH', '/me', { phone: '123' })
-await call(b.token, 'PATCH', '/me', { upi: 'bee@okbank' })
-const found = (await call(z.token, 'POST', '/friends', { phone: '9876543210' })).j
-check('find by mobile', found.id === B, JSON.stringify(found))
-check('UPI hidden from someone with nothing shared', found.upi === '', found.upi)
-await call(z.token, 'DELETE', `/friends/${B}`)
-await is('unknown mobile', 404, z.token, 'POST', '/friends', { phone: '9000000000' })
+// ---- login
+const ravi = await login('Ravi'), asha = await login('Asha'), me = await login('Bhanu'), out = await login('Outsider')
+check('first login is fresh', ravi.fresh === true); net.ip = 'z'
+await says('bad email', 'does not look right', null, 'POST', '/login/code', { email: 'x@y' })
+await is('code sent', 200, null, 'POST', '/login/code', { email: 'n@q.in' }); await says('too soon', 'Wait a minute', null, 'POST', '/login/code', { email: 'n@q.in' })
+const bad = inbox['n@q.in'] === '000000' ? '111111' : '000000'
+await says('wrong code counts down', '4 tries left', null, 'POST', '/login/verify', { email: 'n@q.in', code: bad })
+for (let i = 0; i < 4; i++) await is('wrong ' + i, 401, null, 'POST', '/login/verify', { email: 'n@q.in', code: bad })
+await says('right code is dead after 5 tries', 'expired', null, 'POST', '/login/verify', { email: 'n@q.in', code: inbox['n@q.in'] })
+await sql("UPDATE login_codes SET sent_at = now() - interval '11 minutes' WHERE email='n@q.in'")
+await is('new code', 200, null, 'POST', '/login/code', { email: 'n@q.in' }); await is('capital letters fine', 200, null, 'POST', '/login/verify', { email: ' N@Q.in ', code: inbox['n@q.in'] }); await is('once only', 401, null, 'POST', '/login/verify', { email: 'n@q.in', code: inbox['n@q.in'] })
+net.ip = 'flood'; let got = 0; for (let i = 0; i < 33; i++) got += (await call(null, 'POST', '/login/code', { email: `f${i}@q.in` })).s === 200
+check('one network stops at 30 a day', got === 30, got); net.ip = 'other'; await is('others still get codes', 200, null, 'POST', '/login/code', { email: 'ok@q.in' })
+check('no plain codes or sessions stored', !(await sql('SELECT code_hash h FROM login_codes UNION SELECT token_hash FROM sessions')).some(r => r.h.length !== 64))
+await is('google off until set up', 400, null, 'POST', '/login/google', {}); await is('old app is told to update', 426, me, 'GET', '/home', null, { 'x-app': '3' }); await is('no login', 401, { token: 'x' }, 'GET', '/home')
+const tmp = await login('Tmp'); await is('logout', 200, tmp, 'POST', '/logout'); await is('dead after logout', 401, tmp, 'GET', '/me')
+await says('mobile', '10 digit', me, 'PATCH', '/me', { phone: '12' }); await is('mobile ok', 200, ravi, 'PATCH', '/me', { phone: '+91 98765 43210' }); await is('empty name', 400, me, 'PATCH', '/me', { name: ' ' })
 
-// every protected route rejects anonymous
-for (const [m, p] of [['GET','/me'],['PATCH','/me'],['POST','/logout'],['GET','/friends'],['POST','/friends'],['DELETE','/friends/1'],['GET','/groups'],['POST','/groups'],['POST','/groups/join'],['GET','/groups/1'],['PATCH','/groups/1'],['POST','/groups/1/members'],['DELETE','/groups/1/members/1'],['POST','/groups/1/convert'],['GET','/groups/1/export'],['GET','/expenses'],['POST','/expenses'],['GET','/expenses/1'],['PUT','/expenses/1'],['DELETE','/expenses/1'],['POST','/expenses/1/restore'],['POST','/expenses/1/comments'],['POST','/expenses/1/receipt'],['GET','/expenses/1/receipt'],['POST','/receipts/scan'],['GET','/balances'],['GET','/settlements'],['POST','/settlements'],['POST','/settlements/1/confirm'],['POST','/settlements/1/reject'],['POST','/remind'],['GET','/recurring'],['DELETE','/recurring/1'],['DELETE','/me'],['GET','/activity'],['GET','/charts'],['GET','/rates']]) await is('anon ' + m + ' ' + p, 401, 'junk', m, p)
+// ---- friends and groups
+await is('add by mobile', 200, me, 'POST', '/friends', { phone: '9876543210' }); await says('twice', 'already your friend', me, 'POST', '/friends', { email: 'ravi@q.in' }); await says('self', 'That is you', me, 'POST', '/friends', { email: 'bhanu@q.in' }); await is('unknown mobile', 404, me, 'POST', '/friends', { phone: '9000000000' })
+await is('add Asha', 200, me, 'POST', '/friends', { email: 'asha@q.in' }); const meera = await is('add someone not here yet', 200, me, 'POST', '/friends', { name: 'Meera', email: 'meera@q.in' }); check('not joined', meera.joined === false)
+await says('group name', 'Enter a group name', me, 'POST', '/groups', { name: '' }); await is('stranger into group', 400, me, 'POST', '/groups', { name: 'x', member_ids: [out.id] })
+const g = await is('group', 200, me, 'POST', '/groups', { name: 'Goa trip', kind: 'trip', member_ids: [ravi.id] }); check('code', /^[0-9A-F]{10}$/.test(g.invite))
+await is('bad code', 404, asha, 'POST', '/groups/join', { code: 'nope' }); check('joins', (await is('join', 200, asha, 'POST', '/groups/join', { code: g.invite.toLowerCase() })).already === false); check('already in', (await call(asha, 'POST', '/groups/join', { code: g.invite })).j.already === true)
+const P = (...u) => u.map(x => ({ user_id: x.id ?? x })), X = (o = {}) => ({ request_id: id(), group_id: g.id, description: 'Hotel', category: 'travel', amount: 1245000, currency: 'INR', spent_on: '2026-12-30', split: 'equal', people: P(me, asha, ravi), ...o })
+await call(ravi, 'POST', '/me/phone', { push_token: 'ravi-phone' }); await call(asha, 'POST', '/me/phone', { push_token: 'asha-phone' }); await call(me, 'POST', '/me/phone', { push_token: 'my-phone' })
 
-// outsider cannot reach anything by id
-const e1 = (await call(T, 'POST', '/expenses', X(g, { notes: 'secret' }))).j
-for (const [m, p, body] of [['GET',`/groups/${g.id}`],['PATCH',`/groups/${g.id}`,{name:'p'}],['POST',`/groups/${g.id}/members`,{email:'z@q.in'}],['DELETE',`/groups/${g.id}/members/${A}`],['POST',`/groups/${g.id}/convert`,{to:'USD'}],['GET',`/groups/${g.id}/export`],['GET',`/settlements?group_id=${g.id}`],['GET',`/expenses/${e1.id}`],['PUT',`/expenses/${e1.id}`,X(g)],['DELETE',`/expenses/${e1.id}`],['POST',`/expenses/${e1.id}/restore`],['POST',`/expenses/${e1.id}/comments`,{text:'hi'}],['POST',`/expenses/${e1.id}/receipt`,{image:'data:image/png;base64,aGk='}],['GET',`/expenses/${e1.id}/receipt`]]) await is('outsider ' + m + ' ' + p, 404, z.token, m, p, body)
-check('outsider charts empty', (await call(z.token, 'GET', `/charts?group_id=${g.id}`)).j.category.length === 0)
-check('outsider list empty', (await call(z.token, 'GET', `/expenses?group_id=${g.id}`)).j.length === 0)
-await is('outsider settle', 404, z.token, 'POST', '/settlements', { group_id: g.id, from_user: z.user.id, to_user: A, amount: 1, currency: 'INR' })
-await is('outsider remind', 404, z.token, 'POST', '/remind', { user_id: A })
+// ---- the same numbers as the design
+const hotel = await is('Ravi adds', 200, ravi, 'POST', '/expenses', X()); check('told on the phone', phones.some(p => p.token === 'my-phone' && p.body === 'Ravi added Hotel, ₹12,450.00. You borrowed ₹4,150.00.' && p.open === `/expense/${hotel.id}`), JSON.stringify(phones)); check('not told about your own', !phones.some(p => p.token === 'ravi-phone'))
+await is('Asha adds', 200, asha, 'POST', '/expenses', X({ description: 'Scooter rental', category: 'transport', amount: 180000 })); const beach = await is('I add', 200, me, 'POST', '/expenses', X({ description: 'Beach dinner', category: 'food', amount: 486000, note: 'Best prawns' })); check('note kept', beach.notes[0].body === 'Best prawns')
+let v = await is('group view', 200, me, 'GET', `/groups/${g.id}`); const debt = (v_, a, b) => v_.debts.find(d => d.from === a.id && d.to === b.id)?.amount
+check('simplified', v.debts.length === 2 && debt(v, me, ravi) === 151000 && debt(v, asha, ravi) === 457000, JSON.stringify(v.debts)); check('rows', v.rows.length === 3 && v.rows.find(r => r.id === hotel.id).net === -415000 && v.rows[0].payers[0].name)
+check('nets', v.members.find(m => m.id === ravi.id).nets[0].net === 608000)
+v = await is('simplify off', 200, me, 'PATCH', `/groups/${g.id}`, { simplify: false }); check('plain debts', v.debts.length === 3 && debt(v, me, ravi) === 253000 && debt(v, asha, me) === 102000); await call(me, 'PATCH', `/groups/${g.id}`, { simplify: true })
+let h = await is('home', 200, me, 'GET', '/home'); check('home', h.totals[0].owe === 151000 && h.totals[0].owed === 0 && h.groups[0].lines.length === 1 && h.groups[0].expenses === 3 && h.people.find(p => p.id === ravi.id).parts[0].net === -151000)
+const tot = await is('totals', 200, me, 'GET', `/groups/${g.id}/totals`); check('totals', tot.spent[0].amount === 1911000 && tot.people.find(p => p.id === me.id).share === 637000 && tot.categories[0].category === 'travel' && tot.months[0] === '2026-12'); check('empty month', (await is('totals month', 200, me, 'GET', `/groups/${g.id}/totals?month=2026-11`)).spent.length === 0)
+check('search', (await is('search', 200, me, 'GET', `/groups/${g.id}/search?q=hot`)).length === 1 && (await call(me, 'GET', `/groups/${g.id}/search?q=%25`)).j.length === 0 && (await call(me, 'GET', `/groups/${g.id}/search?q=&category=food`)).j.length === 1)
 
-// friends and groups happy paths
-await is('add self', 400, T, 'POST', '/friends', { email: 'a@q.in' })
-await is('friends list', 200, T, 'GET', '/friends'); await is('groups list', 200, T, 'GET', '/groups')
-await is('join bad code', 404, z.token, 'POST', '/groups/join', { code: 'NOPE' })
-await is('remove friend with debt', 409, T, 'DELETE', `/friends/${B}`)
-await is('leave with debt', 409, b.token, 'DELETE', `/groups/${g.id}/members/${B}`)
-await is('rename group', 200, T, 'PATCH', `/groups/${g.id}`, { name: 'Main2', simplify: false, archived: true })
-await is('add member by email', 200, T, 'POST', `/groups/${g.id}/members`, { email: 'new@q.in', name: 'New' })
+// ---- saving: retries, clashes, bad input
+const x = X({ description: 'Cab', amount: 120000 }), c1 = await is('save', 200, me, 'POST', '/expenses', x), c2 = await is('same again', 200, me, 'POST', '/expenses', x); check('counts once', c1.id === c2.id && c2.version === 1)
+const c3 = await is('changed between tries', 200, me, 'POST', '/expenses', { ...x, amount: 130000 }); check('changes the first one', c3.id === c1.id && c3.amount === 130000)
+const two = await Promise.all([1, 2, 3].map(() => call(me, 'POST', '/expenses', { ...x, request_id: 'aaaaaaaa-0000-4000-8000-000000000001' }))); check('three at once make one', new Set(two.map(r => r.j.id)).size === 1 && two.every(r => r.s === 200), JSON.stringify(two.map(r => r.s)))
+await is('edit', 200, ravi, 'PUT', `/expenses/${c1.id}`, { ...x, amount: 120000, version: c3.version }); await says('second editor', 'while you were editing', me, 'PUT', `/expenses/${c1.id}`, { ...x, version: c3.version })
+const hist = (await is('detail', 200, me, 'GET', `/expenses/${c1.id}`)).history; check('history', hist[0].kind === 'expense_edited' && hist[0].data.was === 130000 && hist[0].data.amount === 120000)
+for (const [n, m, o] of [['zero', 'above zero', { amount: 0 }], ['no name', 'what it was for', { description: ' ' }], ['nobody', 'at least one', { people: [] }], ['outsider', 'in the group', { people: P(me, out) }], ['payers', 'add up', { payers: [{ user_id: me.id, amount: 5 }] }], ['exact', 'add up', { split: 'exact', people: [{ user_id: me.id, value: 5 }] }], ['percent', 'add up to 100', { split: 'percent', people: [{ user_id: me.id, value: 50 }] }], ['items', 'at least one item', { split: 'items', items: [] }], ['too many items', 'more than', { split: 'items', items: [{ name: 'a', amount: 9e9, user_ids: [me.id] }] }], ['date', 'Pick a date', { spent_on: '2026-02-30' }], ['currency', 'Pick a currency', { currency: 'JPY' }], ['request', 'Bad', { request_id: 'x' }]]) await says(n, m, me, 'POST', '/expenses', X(o))
+await says('friend split needs two', 'at least one', me, 'POST', '/expenses', X({ group_id: null, people: P(me) })); await says('not a friend', 'friend first', me, 'POST', '/expenses', X({ group_id: null, people: P(me, out) }))
+const it = await is('items', 200, me, 'POST', '/expenses', X({ description: 'Items', amount: 120000, split: 'items', people: undefined, items: [{ name: 'Fare', amount: 90000, user_ids: [me.id, asha.id, ravi.id] }, { name: 'Luggage', amount: 20000, user_ids: [asha.id] }] })); check('tax in proportion', it.people.find(p => p.user_id === asha.id).share === 54546, JSON.stringify(it.people))
+const many = await is('two payers', 200, me, 'POST', '/expenses', X({ description: 'Two paid', amount: 10000, split: 'shares', people: [{ user_id: me.id, value: 1 }, { user_id: ravi.id, value: 2 }], payers: [{ user_id: me.id, amount: 4000 }, { user_id: asha.id, amount: 6000 }] })); check('typed shares kept', many.people.find(p => p.user_id === ravi.id).typed === 2)
 
-// split types and validation
-const amounts = async o => (await call(T, 'POST', '/expenses', X(g, o))).j.shares?.map(s => s.amount)
-check('equal', String(await amounts({ amount: 10000 })) === '3334,3333,3333')
-check('1 paisa 3 ways', String(await amounts({ amount: 1 })) === '1,0,0')
-check('exact', String(await amounts({ split_type: 'exact', people: [{ user_id: A, value: 1000 }, { user_id: B, value: 2000 }] })) === '1000,2000')
-check('percent thirds', (await amounts({ split_type: 'percent', people: [{ user_id: A, value: 33.33 }, { user_id: B, value: 33.33 }, { user_id: C, value: 33.34 }] }))?.reduce((x, y) => x + y) === 3000)
-check('shares', String(await amounts({ split_type: 'shares', people: [{ user_id: A, value: 2 }, { user_id: B, value: 1 }] })) === '2000,1000')
-check('items', String(await amounts({ split_type: 'items', items: [{ name: 'k', amount: 1000, user_ids: [A, B] }] })) === '1500,1500')
-for (const [name, o] of Object.entries({ zero: { amount: 0 }, negative: { amount: -5 }, fraction: { amount: 10.5 }, huge: { amount: 1e13 }, string: { amount: '100' }, 'exact mismatch': { split_type: 'exact', people: [{ user_id: A, value: 1 }] }, 'percent 99': { split_type: 'percent', people: [{ user_id: A, value: 99 }] }, 'shares all zero': { split_type: 'shares', people: [{ user_id: A, value: 0 }] }, 'negative share': { split_type: 'shares', people: [{ user_id: A, value: -1 }, { user_id: B, value: 2 }] }, 'twice': { people: P(A, A) }, 'nobody': { people: [] }, 'stranger': { people: P(A, z.user.id) }, 'payers short': { payers: [{ user_id: A, amount: 1 }] }, 'payer twice': { payers: [{ user_id: A, amount: 1500 }, { user_id: A, amount: 1500 }] }, 'no description': { description: '  ' }, 'long description': { description: 'x'.repeat(121) }, 'bad type': { split_type: 'magic' }, 'items over total': { split_type: 'items', items: [{ amount: 4000, user_ids: [A] }] }, 'bad date': { date: '12/01/2026' }, 'month 13': { date: '2026-13-01' }, '31 February': { date: '2026-02-31' } })) await is('reject ' + name, 400, T, 'POST', '/expenses', X(g, o))
-// malformed payloads must be 4xx, never 500 or a dropped connection
-for (const [name, path, body, raw] of [['not json', '/expenses', null, '{'], ['people null entry', '/expenses', X(g, { people: [null] })], ['people not array', '/expenses', X(g, { people: 'all' })], ['payers not array', '/expenses', X(g, { payers: 'me', people: P(A) })], ['payers object', '/expenses', X(g, { payers: { length: 1 } })], ['items not array', '/expenses', X(g, { split_type: 'items', items: 'x' })], ['member_ids not array', '/groups', { name: 'n', currency: 'INR', member_ids: 5 }], ['group_id string junk', '/expenses', X({ id: 'abc' })], ['object group_id', '/expenses', X({ id: {} })], ['array body', '/login/code', []], ['huge id', '/groups/99999999999/convert', { to: 'USD' }], ['9MB body', '/expenses', null, 'a'.repeat(9e6)]]) {
-  const r = await call(T, 'POST', path, body, raw); check('malformed ' + name, r.s >= 400 && r.s < 500, `[got ${r.s} ${r.j.error}]`)
-}
-await is('sql-ish search', 200, T, 'GET', `/expenses?q=${encodeURIComponent("' OR 1=1 --")}`)
-await is('search filters', 200, T, 'GET', `/expenses?q=x&category=general&from=2026-01-01&to=2026-12-31&friend_id=${B}`)
+// ---- delete, bring back, notes, photo, link
+await is('delete', 200, asha, 'DELETE', `/expenses/${it.id}`); check('gone from balances', (await audit()).length === 0); await says('edit deleted', 'Restore', me, 'PUT', `/expenses/${it.id}`, X({ version: 2 })); await is('restore', 200, me, 'POST', `/expenses/${it.id}/restore`); await is('delete again', 200, me, 'DELETE', `/expenses/${it.id}`); await is('and again', 200, me, 'DELETE', `/expenses/${it.id}`)
+await call(me, 'DELETE', `/expenses/${many.id}`); await call(me, 'DELETE', `/expenses/${c1.id}`); await call(me, 'DELETE', `/expenses/${two[0].j.id}`)
+const nid = id(); await is('note', 200, asha, 'POST', `/expenses/${hotel.id}/notes`, { body: 'Extra bed?', request_id: nid }); check('note once', (await call(asha, 'POST', `/expenses/${hotel.id}/notes`, { body: 'Extra bed?', request_id: nid })).j.notes.length === 1)
+const jpg = 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(500)]).toString('base64')
+await is('photo', 200, me, 'PUT', `/expenses/${hotel.id}/photo`, { image: jpg }); check('same photo back', (await call(asha, 'GET', `/expenses/${hotel.id}/photo`)).j.image === jpg); await is('not a photo', 400, me, 'PUT', `/expenses/${hotel.id}/photo`, { image: 'data:image/jpeg;base64,AAAA' }); await is('too big', 413, me, 'PUT', `/expenses/${hotel.id}/photo`, { image: 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(4e5)]).toString('base64') }); await is('photo off', 200, me, 'DELETE', `/expenses/${hotel.id}/photo`); await is('no photo', 404, me, 'GET', `/expenses/${hotel.id}/photo`)
+const evil = await is('evil name', 200, me, 'POST', '/expenses', X({ description: '<script>x</script>', amount: 300 })); const link = (await is('share', 200, me, 'POST', `/expenses/${evil.id}/share`)).path; check('same link again', (await call(ravi, 'POST', `/expenses/${evil.id}/share`)).j.path === link)
+let page = (await is('web page', 200, null, 'GET', link, null, { 'x-app': '' })); check('page is safe and has no emails', !page.includes('<script') && page.includes('&#60;script') && !page.includes('@q.in') && page.includes('₹1.00') && page.includes('og:title'))
+check('link in the app', (await is('shared', 200, ravi, 'GET', link.replace('/b/', '/shared/'))).id === evil.id); const ov = (await is('shared, not in it', 200, out, 'GET', link.replace('/b/', '/shared/'))); check('outsider view', !ov.id && !ov.view.id && ov.view.people.length === 3)
+await is('stop sharing', 200, me, 'DELETE', `/expenses/${evil.id}/share`); await is('link dead', 404, null, 'GET', link); const l2 = (await call(me, 'POST', `/expenses/${evil.id}/share`)).j.path; check('new link differs', l2 !== link); await call(me, 'DELETE', `/expenses/${evil.id}`); await is('deleted expense, dead link', 404, null, 'GET', l2); await is('guess', 404, null, 'GET', '/b/aaaaaaaaaaaaaaaaaaaaaa')
 
-// lifecycle
-check('UPI visible in a shared group', (await call(T, 'GET', `/groups/${g.id}`)).j.members.find(m => m.id === B).upi === 'bee@okbank')
-const g2 = await grp('Life'), e2 = (await call(T, 'POST', '/expenses', X(g2, { client_id: 'k1' }))).j
-check('retry no duplicate', (await call(T, 'POST', '/expenses', X(g2, { client_id: 'k1' }))).j.id === e2.id)
-await is('get expense', 200, T, 'GET', `/expenses/${e2.id}`); await is('edit', 200, T, 'PUT', `/expenses/${e2.id}`, X(g2, { amount: 6000 }))
-await is('comment', 200, b.token, 'POST', `/expenses/${e2.id}/comments`, { text: 'ok' }); await is('empty comment', 400, b.token, 'POST', `/expenses/${e2.id}/comments`, { text: ' ' })
-await is('receipt up', 200, T, 'POST', `/expenses/${e2.id}/receipt`, { image: 'data:image/png;base64,aGk=' }); await is('receipt down', 200, T, 'GET', `/expenses/${e2.id}/receipt`)
-await is('receipt not image', 400, T, 'POST', `/expenses/${e2.id}/receipt`, { image: 'data:text/html;base64,aGk=' })
-await is('scan without key', 503, T, 'POST', '/receipts/scan', { image: 'data:image/png;base64,aGk=' })
-await is('delete', 200, T, 'DELETE', `/expenses/${e2.id}`); await is('restore', 200, T, 'POST', `/expenses/${e2.id}/restore`)
-const s1 = (await call(b.token, 'POST', '/settlements', { group_id: g2.id, from_user: B, to_user: A, amount: 2000, currency: 'INR' })).j
-check('payer record is pending', s1.status === 'pending')
-await is('payer cannot self-confirm', 404, b.token, 'POST', `/settlements/${s1.id}/confirm`); await is('reject', 200, T, 'POST', `/settlements/${s1.id}/reject`); await is('decide twice', 409, T, 'POST', `/settlements/${s1.id}/confirm`)
-await is('third party payment', 403, T, 'POST', '/settlements', { group_id: g2.id, from_user: B, to_user: C, amount: 1, currency: 'INR' })
-await is('pay self', 403, T, 'POST', '/settlements', { from_user: A, to_user: A, amount: 1, currency: 'INR' })
-await is('balances', 200, T, 'GET', '/balances'); await is('settlements', 200, T, 'GET', '/settlements'); await is('activity', 200, T, 'GET', '/activity'); await is('charts', 200, T, 'GET', '/charts'); await is('remind', 200, T, 'POST', '/remind', { user_id: B })
-const csv0 = (await call(T, 'POST', '/expenses', X(g2, { description: '=HYPERLINK("x")' })), (await call(T, 'GET', `/groups/${g2.id}/export`)).j.csv)
-check('csv formula neutralised', csv0.includes(`"'=HYPERLINK(""x"")"`))
+// ---- settle up
+const pay = (o = {}) => ({ request_id: id(), group_id: g.id, from_user: me.id, to_user: ravi.id, amount: 100000, currency: 'INR', method: 'cash', paid_on: today, ...o })
+await says('too much', 'up to ₹1,510.00', me, 'POST', '/payments', pay({ amount: 200000 })); await says('zero payment', 'above zero', me, 'POST', '/payments', pay({ amount: 0 })); await says('others', 'your own', me, 'POST', '/payments', pay({ from_user: asha.id })); await says('method', 'how it was paid', me, 'POST', '/payments', pay({ method: 'gold' })); await says('future', 'already happened', me, 'POST', '/payments', pay({ paid_on: '2099-01-01' }))
+phones.length = 0; const b1 = pay(), p1 = await is('pay part', 200, me, 'POST', '/payments', b1); await is('pay part again', 200, me, 'POST', '/payments', b1); check('waiting, once', p1.status === 'waiting' && debt((await call(me, 'GET', `/groups/${g.id}`)).j, me, ravi) === 51000); check('asks Ravi', phones.length === 1 && phones[0].title === 'Did ₹1,000.00 arrive?', JSON.stringify(phones))
+check('Ravi is asked at home and in activity', (await call(ravi, 'GET', '/home')).j.waiting[0].id === p1.id && (await call(ravi, 'GET', '/activity')).j.waiting.length === 1)
+await is('payer cannot confirm', 403, me, 'POST', `/payments/${p1.id}/confirm`); await is('refuse', 200, ravi, 'POST', `/payments/${p1.id}/refuse`); check('debt is back', debt((await call(me, 'GET', `/groups/${g.id}`)).j, me, ravi) === 151000); await is('arrived after all', 200, ravi, 'POST', `/payments/${p1.id}/confirm`); await says('cannot refuse a yes', 'already answered', ravi, 'POST', `/payments/${p1.id}/refuse`)
+const race = await Promise.all([1, 2].map(() => call(me, 'POST', '/payments', pay({ amount: 51000 })))); check('two at once cannot overpay', race.filter(r => r.s === 200).length === 1, race.map(r => r.s)); await is('nothing left', 409, me, 'POST', '/payments', pay())
+const p2 = race.find(r => r.s === 200).j; await is('take back', 200, me, 'DELETE', `/payments/${p2.id}`); await is('gone', 404, me, 'GET', `/payments/${p2.id}`); check('owed again', debt((await call(me, 'GET', `/groups/${g.id}`)).j, me, ravi) === 51000)
+check('receiver records, no question', (await is('Ravi records Asha', 200, ravi, 'POST', '/payments', pay({ from_user: asha.id, amount: 457000, method: 'upi' }))).status === 'confirmed'); await is('outsider sees no payment', 404, out, 'GET', `/payments/${p1.id}`)
+const dinner = await is('outside a group', 200, me, 'POST', '/expenses', X({ group_id: null, description: 'Coffee', amount: 64000, people: P(me, meera) })); const fr = await is('friend page', 200, me, 'GET', `/friends/${meera.id}`); check('friend page', fr.outside[0].net === 32000 && fr.rows[0].id === dinner.id)
+await says('open balance keeps a friend', 'Settle up', me, 'DELETE', `/friends/${meera.id}`); await is('remind', 200, me, 'POST', '/remind', { user_id: meera.id }); await says('once a day', 'already reminded', me, 'POST', '/remind', { user_id: meera.id }); await is('nothing owed', 409, me, 'POST', '/remind', { user_id: ravi.id })
+check('no account, counts at once', (await is('collect', 200, me, 'POST', '/payments', pay({ group_id: null, from_user: meera.id, to_user: me.id, amount: 32000 }))).status === 'confirmed'); await is('remove friend', 200, me, 'DELETE', `/friends/${meera.id}`)
 
-// ex-member: history changes must not put a debt on someone who left
-const g3 = await grp('Leaver', [B]), e3 = (await call(T, 'POST', '/expenses', X(g3, { people: P(A, B) }))).j
-const s3 = (await call(T, 'POST', '/settlements', { group_id: g3.id, from_user: B, to_user: A, amount: 1500, currency: 'INR' })).j
-await is('leave when settled', 200, b.token, 'DELETE', `/groups/${g3.id}/members/${B}`)
-await call(T, 'DELETE', `/expenses/${e3.id}`)
-const dv = (await call(T, 'GET', `/groups/${g3.id}`)).j.debts
-check('deleting old expense creates no debt with an ex-member', !dv.length, JSON.stringify(dv.map(d => [d.from, d.to, d.amount])))
+// ---- group rules
+const last = await is('Bhanu pays the rest', 200, me, 'POST', '/payments', pay({ amount: 51000 })); await says('cannot leave while a payment waits', 'still waiting', me, 'DELETE', `/groups/${g.id}/members/${me.id}`); await call(me, 'DELETE', `/payments/${last.id}`)
+await says('cannot leave owing', 'Settle up before', me, 'DELETE', `/groups/${g.id}/members/${me.id}`); await says('not the maker', 'Only the person', ravi, 'DELETE', `/groups/${g.id}/members/${asha.id}`); await is('remove', 200, me, 'DELETE', `/groups/${g.id}/members/${asha.id}`)
+await is('old code is dead', 404, asha, 'POST', '/groups/join', { code: g.invite }); await is('removed sees nothing', 404, asha, 'GET', `/groups/${g.id}`); await says('someone left', 'has left', me, 'PUT', `/expenses/${hotel.id}`, X({ version: 1, people: P(me, ravi) })); await is('add back', 200, me, 'POST', `/groups/${g.id}/members`, { user_ids: [asha.id] })
+await says('percent weights', 'up to 100', me, 'PATCH', `/groups/${g.id}`, { usual_split: 'percent', weights: { [me.id]: 50 } }); check('weights', (await is('usual split', 200, me, 'PATCH', `/groups/${g.id}`, { usual_split: 'percent', weights: { [me.id]: 50, [asha.id]: 25, [ravi.id]: 25 } })).members.find(m => m.id === me.id).weight === 50)
+check('archive', (await is('archive', 200, me, 'PATCH', `/groups/${g.id}`, { archived: true })).archived === true); const csv = (await is('export', 200, me, 'GET', `/groups/${g.id}/export`)).csv; check('csv', csv.includes('"Hotel"') && csv.includes('"Bhanu paid Ravi"'))
 
-// pending duplicates, and history edits after deletion or a member leaving
-const g7 = await grp('Guards', [B]), e7 = (await call(T, 'POST', '/expenses', X(g7, { people: P(A, B) }))).j
-const pay = { group_id: g7.id, from_user: B, to_user: A, amount: 1500, currency: 'INR' }
-const p7 = (await call(b.token, 'POST', '/settlements', pay)).j
-await is('second pending payment refused', 409, b.token, 'POST', '/settlements', pay)
-await call(T, 'POST', `/settlements/${p7.id}/confirm`)
-await call(T, 'DELETE', `/expenses/${e7.id}`)
-await is('edit deleted expense refused', 409, T, 'PUT', `/expenses/${e7.id}`, X(g7, { people: P(A, B) }))
+// ---- repeats
+await is('repeat from the past', 200, me, 'POST', '/expenses', X({ description: 'WiFi bill', spent_on: nextDate(nextDate(today, 'weekly').replace(/^/, ''), 'weekly') && new Date(Date.parse(today) - 15 * 864e5).toISOString().slice(0, 10), repeat: 'weekly' }))
+const wifi = await sql("SELECT id, spent_on::text d, repeat_next::text n FROM expenses WHERE description='WiFi bill' ORDER BY id"); check('catches up', wifi.length === 3 && wifi.filter(w => w.n).length === 1 && wifi[2].n > today, JSON.stringify(wifi))
+await sql('UPDATE expenses SET repeat_next=$1 WHERE id=$2', [today, wifi[2].id]); await is('nightly needs its key', 404, null, 'GET', '/cron'); const night = await is('nightly', 200, null, 'GET', '/cron', null, { authorization: 'Bearer cron-secret' }); check('one more, balances right', night.repeated === 1 && night.wrong === 0 && (await is('repeating', 200, me, 'GET', '/me/repeating')).length === 1, JSON.stringify(night))
+const live = (await call(me, 'GET', '/me/repeating')).j[0]; await is('stop', 200, me, 'DELETE', `/expenses/${live.id}/repeat`); check('stopped', (await call(me, 'GET', '/me/repeating')).j.length === 0)
+check('month ends', nextDate('2026-01-31', 'monthly') === '2026-02-28' && nextDate('2026-02-28', 'monthly', 31) === '2026-03-31' && nextDate('2028-02-29', 'yearly') === '2029-02-28')
 
-// big saved default split must not break the group
-const g4 = await grp('Default')
-await call(T, 'PATCH', `/groups/${g4.id}`, { default_split: { type: 'shares', values: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [i, 1234567])) } })
-await is('group opens after oversized default split', 200, T, 'GET', `/groups/${g4.id}`); await is('group list after oversized default split', 200, b.token, 'GET', '/groups')
-await call(T, 'PATCH', `/groups/${g4.id}`, { default_split: null })
+// ---- activity, settings, spending, privacy
+const act = (await is('activity', 200, me, 'GET', '/activity')).events; check('newest first, with who and where', act.every((e, i) => !i || e.id < act[i - 1].id) && act.find(e => e.expense_id === hotel.id && e.kind === 'expense_added').net === -415000 && act.some(e => e.group_name === 'Goa trip' && e.actor_name === 'Ravi'))
+check('older page', (await call(me, 'GET', `/activity?before=${act.at(-1).id}`)).j.events.every(e => e.id < act.at(-1).id)); check('one group', (await call(me, 'GET', `/activity?group=${g.id}`)).j.events.every(e => e.group_id === g.id)); check('no group', (await call(me, 'GET', '/activity?group=0')).j.events.every(e => !e.group_id)); check('outsider sees nothing', (await call(out, 'GET', '/activity')).j.events.length === 0)
+await is('mute', 200, me, 'PATCH', '/me', { muted: ['new'] }); await is('mute nonsense', 400, me, 'PATCH', '/me', { muted: ['x'] }); phones.length = 0; await call(ravi, 'POST', '/expenses', X({ amount: 300 })); check('muted stays quiet, others told', !phones.some(p => p.token === 'my-phone') && phones.some(p => p.token === 'asha-phone'))
+await call(asha, 'POST', '/me/phone', { push_token: 'gone' }); await call(ravi, 'POST', '/expenses', X({ amount: 300 })); await new Promise(r => setTimeout(r, 50)); check('dead phone forgotten', !(await sql("SELECT 1 FROM sessions WHERE push_token='gone'")).length)
+const sp = await is('spending', 200, me, 'GET', '/me/spending?month=2026-12'); check('spending', sp.months.at(-1).month === '2026-12' && sp.categories.length > 1)
+for (const [m, p] of [['GET', `/groups/${g.id}`], ['PATCH', `/groups/${g.id}`], ['GET', `/groups/${g.id}/totals`], ['GET', `/groups/${g.id}/search`], ['GET', `/groups/${g.id}/export`], ['POST', `/groups/${g.id}/members`], ['GET', `/expenses/${hotel.id}`], ['PUT', `/expenses/${hotel.id}`], ['DELETE', `/expenses/${hotel.id}`], ['POST', `/expenses/${hotel.id}/restore`], ['POST', `/expenses/${hotel.id}/share`], ['DELETE', `/expenses/${hotel.id}/share`], ['DELETE', `/expenses/${hotel.id}/repeat`], ['POST', `/payments/${p1.id}/confirm`], ['DELETE', `/payments/${p1.id}`], ['GET', `/friends/${me.id}`]]) await is('outsider ' + m + ' ' + p, 404, out, m, p, m === 'GET' || m === 'DELETE' ? undefined : {})
+await says('outsider note', 'not found', out, 'POST', `/expenses/${hotel.id}/notes`, { body: 'x', request_id: id() }); await is('odd id', 404, me, 'GET', '/expenses/abc'); await is('odd body', 400, me, 'POST', '/expenses', [1]); await is('nowhere', 404, me, 'GET', '/nowhere'); await is('privacy', 200, null, 'GET', '/privacy'); await is('health', 200, null, 'GET', '/health')
+await says('delete account owing', 'Settle up', ravi, 'DELETE', '/me'); const solo = await login('Solo'); await is('delete account', 200, solo, 'DELETE', '/me'); await is('logged out', 401, solo, 'GET', '/me'); await sql('DELETE FROM login_codes'); const back = await login('Solo'); check('can come back as new', back.id !== solo.id && back.fresh)
+check('the database refuses wrong sums', await sql("UPDATE expenses SET amount=amount+1 WHERE id=" + hotel.id).then(() => false, e => e.code === '23514')); check('balances match everything', (await audit()).length === 0, JSON.stringify(await audit()))
 
-// currency conversion
-const g5 = await grp('Fx')
-await call(T, 'POST', '/expenses', X(g5, { amount: 10001 }))
-await call(T, 'POST', '/settlements', { group_id: g5.id, from_user: B, to_user: A, amount: 3334, currency: 'INR' }); await call(T, 'POST', '/settlements', { group_id: g5.id, from_user: C, to_user: A, amount: 3333, currency: 'INR' })
-check('settled before convert', !(await call(T, 'GET', `/groups/${g5.id}`)).j.debts.length)
-await call(T, 'POST', `/groups/${g5.id}/convert`, { to: 'USD', rates: { INR: 0.0119 } })
-const left = (await call(T, 'GET', `/groups/${g5.id}`)).j.debts
-check('settled group stays settled after convert', !left.length, JSON.stringify(left.map(d => [d.from, d.to, d.amount])))
-const r = await call(T, 'POST', `/groups/${g5.id}/convert`, { to: 'EUR', rates: { USD: 'Infinity' } })
-check('infinite rate rejected', r.s >= 400, `[got ${r.s}]`)
-await is('group still readable after bad rate', 200, T, 'GET', `/groups/${g5.id}`)
-const ex = (await call(T, 'GET', `/expenses?group_id=${g5.id}`)).j[0]
-check('amount still a number after bad rate', Number.isFinite(ex?.amount) && ex.amount > 0, `[amount=${ex?.amount} ${ex?.currency}]`)
-await is('rates endpoint bad code', 400, T, 'GET', '/rates?from=x&to=y')
-
-// recurring
-const ist = new Date(Date.now() + 5.5 * 36e5), twoMonthsAgo = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() - 2, 1)).toISOString().slice(0, 10)
-const rec = async (desc) => (await call(T, 'POST', '/expenses', X(null, { description: desc, people: P(A, B), date: twoMonthsAgo, repeat: 'monthly', client_id: desc }))).j
-const count = async q => (await call(T, 'GET', '/expenses?q=' + q)).j.length
-await rec('rentone'); check('recurring backfills 3 months', await count('rentone') === 3, `[${await count('rentone')}]`)
-const list = (await call(T, 'GET', '/recurring')).j; await is('stop recurring', 200, T, 'DELETE', `/recurring/${list[0].id}`)
-await rec('renttwo'); check('new repeat after stopping one still backfills', await count('renttwo') === 3, `[got ${await count('renttwo')} of 3]`)
-
-// ledger invariant under random load, then settle everything
-const g6 = await grp('Random'); let seed = 7; const rnd = n => (seed = (seed * 48271) % 2147483647) % n
-for (let i = 0; i < 300; i++) {
-  const ids = [A, B, C].filter(() => rnd(3)); if (!ids.length) ids.push(A)
-  const type = ['equal', 'percent', 'shares'][rnd(3)], amt = 1 + rnd(1e6)
-  const vals = type === 'percent' ? ids.map((_, k) => k ? 0 : 100) : ids.map(() => 1 + rnd(5))
-  await call(T, 'POST', '/expenses', X(g6, { amount: amt, split_type: type, payers: [{ user_id: [A, B, C][rnd(3)], amount: amt }], people: ids.map((user_id, k) => ({ user_id, value: vals[k] })) }))
-}
-for (const simplify of [true, false]) {
-  await call(T, 'PATCH', `/groups/${g6.id}`, { simplify })
-  const net = {}; for (const d of (await call(T, 'GET', `/groups/${g6.id}`)).j.debts) { net[d.from] = (net[d.from] || 0) - d.amount; net[d.to] = (net[d.to] || 0) + d.amount }
-  const truth = {}; for (const e of (await call(T, 'GET', `/expenses?group_id=${g6.id}`)).j) { for (const p of e.payers) truth[p.user_id] = (truth[p.user_id] || 0) + p.amount; for (const s of e.shares) truth[s.user_id] = (truth[s.user_id] || 0) - s.amount }
-  check(`balances match raw ledger (simplify=${simplify})`, [A, B, C].every(u => (net[u] || 0) === (truth[u] || 0)), JSON.stringify([net, truth]))
-}
-
-// invited person keeps their history when they first sign in
-const invited = (await call(T, 'POST', '/friends', { email: 'later@q.in', name: 'Later' })).j
-const later = await login('later@q.in')
-check('invited account is claimed', later.user.id === invited.id && later.user.name === 'Later', JSON.stringify(later.user))
-
-// account deletion
-await is('delete refused while money is owed', 409, T, 'DELETE', '/me')
-const d = await login('d@q.in', 'Dee'), gd = (await call(d.token, 'POST', '/groups', { name: 'D', currency: 'INR' })).j
-await call(z.token, 'POST', '/groups/join', { code: gd.invite })
-await is('delete account', 200, d.token, 'DELETE', '/me')
-await is('deleted account is signed out', 401, d.token, 'GET', '/me')
-const seen = (await call(z.token, 'GET', `/groups/${gd.id}`)).j.members.find(m => m.id === d.user.id)
-check('name and email removed', seen.name === 'Deleted user' && !seen.email.includes('d@q.in'), JSON.stringify(seen))
-check('email can start fresh', (await call('', 'POST', '/login/code', { email: 'x@q.in' })).s === 200)
-
-// simultaneous requests must not double up
-const g8 = await grp('Race', [B]); await call(T, 'POST', '/expenses', X(g8, { people: P(A, B) }))
-const twice = await Promise.all([1, 2, 3, 4].map(() => call(b.token, 'POST', '/settlements', { group_id: g8.id, from_user: B, to_user: A, amount: 1500, currency: 'INR' })))
-check('one pending payment from 4 taps', twice.filter(r => r.s === 200).length === 1, String(twice.map(r => r.s)))
-const same = await Promise.all([1, 2, 3, 4].map(() => call(T, 'POST', '/expenses', X(g8, { client_id: 'tap', people: P(A, B) }))))
-check('one expense from 4 retries', new Set(same.map(r => r.j.id)).size === 1, String(same.map(r => r.s)))
-await is('cron needs its secret', 404, 'nope', 'GET', '/cron')
-await is('cron runs', 200, 'cron-secret', 'GET', '/cron')
-await is('privacy note', 200, '', 'GET', '/privacy')
-console.log(`endpoints hit: ${[...hit].length}\npassed ${pass}, failed ${fails.length}`); fails.forEach(f => console.log('FAIL', f))
-console.log('server errors:', [...new Set(logs)]); server.close(); await close(); process.exit(fails.length ? 1 : 0)
+// random groups: money never appears or disappears
+let seed = 11; const rnd = n => (seed = seed * 16807 % 2147483647) % n
+for (let k = 0; k < 300; k++) { const rows = Array.from({ length: 1 + rnd(12) }, () => { const a = 1 + rnd(6); return { debtor: a, creditor: 1 + (a + rnd(5)) % 6, amount: 1 + rnd(99999) } }).filter(r => r.debtor !== r.creditor); const sum = (l, f, t, u) => l.reduce((s, r) => s + (r[t] === u ? r.amount : 0) - (r[f] === u ? r.amount : 0), 0); for (const s of [true, false]) { const o = settle(rows, s); for (let u = 1; u <= 6; u++) if (sum(rows, 'debtor', 'creditor', u) !== sum(o, 'from', 'to', u)) { check('settle', false, JSON.stringify(rows)); k = 999 } if (s && o.length > 5) check('too many payments', false) } }
+console.log(`calls covered: ${hit.size}\npassed ${pass}, failed ${fails.length}`); fails.forEach(f => console.log('FAIL', f)); if (errors.length) console.log('server errors:', errors.slice(0, 5))
+server.close(); await close(); await db.end(); process.exit(fails.length || errors.length ? 1 : 0)
