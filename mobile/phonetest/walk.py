@@ -41,7 +41,8 @@ def login():
     time.sleep(4); shot('code') # this page counts down every second, and uiautomator cannot read a page that never rests
     sh('input text ' + code()); look('Who you owe', 30)
 def add():
-    tap('Add an expense'); [tap(k) for k in '450']; tap('Who with?'); tap('Goa trip'); write('Dinner, cab, rent', 'Cab to the airport'); look('Category filled in'); shot('amount'); tap('Next'); look('Who shares it?')
+    tap('Add an expense'); [tap(k) for k in '450']; tap('Who with?'); tap('Goa trip'); sh('settings put secure show_ime_with_hard_keyboard 1'); write('Dinner, cab, rent', 'Cab to the airport'); look('Category filled in'); shot('amount')
+    sh('input keyevent 66; settings put secure show_ime_with_hard_keyboard 0'); look('Who shares it?')
     tap('Photo'); tap('Choose from your photos'); other_app('photo picker')
     if [q for q in nodes() if q['t'] == 'Choose from your photos']: sh('input keyevent 4'); time.sleep(1)
     look('Save expense'); tap('Save expense'); look('Cab to the airport added')
@@ -52,10 +53,10 @@ def copy(): sh('input keyevent 4') if not [q for q in nodes() if q['d'] == 'Shar
 def settle(): start('-S'); look('Who you owe', 25); tap('Record'); look('How did you pay?'); shot('record'); tap('Record ₹'); look('settled up')
 def export(): start('-S'); look('Hi Bhanu', 25); tap('Groups'); tap('Goa trip'); tap('Group settings'); swipe(); swipe(); tap('Export to a spreadsheet'); tap('Save or share the file'); other_app('file share')
 def dark():
-    start('-S'); look('Hi Bhanu', 25); tap('Profile'); look('Your share in'); swipe(); tap('Dark theme'); q = [x for x in nodes() if x['c'].endswith('Switch')]; spot(q[-1]) if q else None; shot('dark-profile'); start('-S'); look('Hi Bhanu', 25)
+    start('-S'); look('Hi Bhanu', 25); tap('Profile'); look('Your share in'); swipe(); spot([x for x in nodes() if x['c'].endswith('Switch')][-1]); shot('dark-profile'); start('-S'); look('Hi Bhanu', 25)
 def link(): start('-S'); look('Hi Bhanu', 25); sh(f'am start -a android.intent.action.VIEW -d smartsplit:/{SHARE}'); look('Hotel, 2 nights', 25)
 def offline():
-    start('-S'); look('Hi Bhanu', 25); subprocess.run(['adb', 'reverse', '--remove-all']); tap('Groups'); look('No internet'); adb('reverse', 'tcp:3222', 'tcp:3222')
+    subprocess.run(['adb', 'reverse', '--remove-all']); start('-S'); look('Hi Bhanu', 25); look('No internet'); shot('offline-home'); tap('Groups'); look('Goa trip'); adb('reverse', 'tcp:3222', 'tcp:3222')
 adb('logcat', '-c'); start(); step('login-page', lambda: look('Spend together', 60))
 for name, f in [('google-cancelled', google), ('home', login), ('added', add), ('note', expense), ('share', share), ('link-copied', copy), ('settled', settle), ('export', export), ('dark-home', dark), ('link-opened', link), ('offline', offline)]: step(name, f)
 c = crashed(); print('\n'.join(c[:20])); open(f'{OUT}/log.txt', 'wb').write(adb('logcat', '-d', '-t', '3000')); print(n, 'pictures;', 'failed: ' + ', '.join(bad) if bad else 'all steps passed')
