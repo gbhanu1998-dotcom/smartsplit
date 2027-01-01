@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "SmartSplit",
+    "slug": "smartsplit",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "android": { "package": "com.smartsplit.app", "versionCode": 3 },
+    "plugins": ["expo-secure-store", "expo-font"]
+  }
+}
