@@ -1,0 +1,17 @@
+import type { Item, Net, SplitKind } from './logic'
+export type Person = { id: number; name: string; email: string; joined: boolean }
+export type Member = { id: number; name: string; joined: boolean; left: boolean; weight: number | null }
+export type Debt = { from: number; to: number; amount: number; currency: string }
+export type Kind = 'trip' | 'home' | 'couple' | 'other'
+export type GroupLite = { id: number; name: string; kind: Kind; currency: string; archived: boolean; usual_split: 'equal' | 'percent' | 'shares'; expenses: number; settled: boolean; members: Member[]; lines: Debt[] }
+export type Waiting = { id: number; amount: number; currency: string; method: string; group_id: number | null; group_name: string | null; from_id: number; from_name: string }
+export type HomeData = { totals: { currency: string; owe: number; owed: number }[]; people: (Person & { friend: boolean; parts: (Net & { group_id: number | null })[] })[]; groups: GroupLite[]; waiting: Waiting[] }
+export type Line = { type: 'expense' | 'payment'; id: number; description: string | null; category: string | null; amount: number; currency: string; day: string; net: number; repeats: boolean; status: string | null; method: string | null; payers: { id: number; name: string; paid: number }[]; to_name: string | null; to_id: number | null }
+export type Group = Omit<GroupLite, 'members' | 'lines' | 'settled'> & { simplify: boolean; invite: string; created_by: number; members: (Member & { email: string; nets: Net[] })[]; debts: Debt[]; rows: Line[] }
+export type Part = { user_id: number; name: string; paid: number; share: number; typed: number | null }
+export type Happening = { id: number; kind: string; actor: number; name: string; data: any; at: string }
+export type Expense = { id: number; group_id: number | null; group_name: string | null; description: string; category: string; amount: number; currency: string; spent_on: string; split: SplitKind; items: { name: string; amount: number; user_ids: number[] }[] | null; version: number; repeat_every: string | null; repeat_next: string | null; share_token: string | null; created_by: number; creator: string; created_at: string; deleted_at: string | null; photo: boolean; people: Part[]; notes: { id: number; user_id: number; name: string; body: string; at: string }[]; history: Happening[] }
+export type Payment = { id: number; group_id: number | null; group_name: string | null; from_user: number; to_user: number; from_name: string; to_name: string; amount: number; currency: string; method: string; paid_on: string; status: 'waiting' | 'confirmed' | 'refused'; created_by: number; decided_at: string | null }
+export type Draft = { id?: number; version?: number; request_id: string; group: { id: number; name: string } | null; people: { id: number; name: string }[]; expr: string; what: string; mine: string; currency: string; payer: number; payers: Record<number, string> | null; split: SplitKind; on: number[]; values: Record<number, string>; items: Item[]; day: string; note: string; photo: { uri: string; data: string; kb: number } | null; repeat: string }
+export const WAYS = [{ k: 'upi', label: 'UPI' }, { k: 'cash', label: 'Cash' }, { k: 'bank', label: 'Bank transfer' }, { k: 'other', label: 'Other' }]
+export const way = (k: string | null) => ({ upi: 'by UPI', cash: 'by cash', bank: 'by bank transfer' } as Record<string, string>)[k || ''] || 'another way'
