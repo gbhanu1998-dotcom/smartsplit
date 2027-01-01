@@ -247,7 +247,9 @@ export const mailer = {
   async send(to, code) {
     need(process.env.SMTP_USER && process.env.SMTP_PASS, 'Email codes are not set up yet', 503)
     await nodemailer.createTransport({ service: 'gmail', auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } })
-      .sendMail({ from: `SmartSplit <${process.env.SMTP_USER}>`, to, subject: `${code} is your SmartSplit code`, text: `Your SmartSplit code is ${code}. It works for 10 minutes. If you did not ask for it, ignore this email.` })
+      .sendMail({ from: `SmartSplit <${process.env.SMTP_USER}>`, to, subject: `Your SmartSplit security code: ${code}`,
+        text: `Use this code to sign in to SmartSplit: ${code}\n\nThis code expires in 10 minutes. If you did not request it, you can safely ignore this email.`,
+        html: `<div style="font-family:Inter,Arial,sans-serif;font-size:16px;line-height:1.5;color:#111111;max-width:480px;padding:24px"><p>Use this code to sign in to <b>SmartSplit</b>:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px">${code}</p><p>This code expires in 10 minutes. If you did not request it, you can safely ignore this email.</p></div>` })
   },
 }
 const profile = id => one('SELECT id,name,email,phone,upi,currency FROM users WHERE id=?', id)
@@ -549,5 +551,5 @@ app.use((e, req, res, next) => {
   res.status(status).json({ error: e instanceof Bad ? e.message : e.type === 'entity.too.large' ? 'That photo is too large' : status < 500 ? 'Bad request' : 'Something went wrong' })
 })
 
-// The Express preset on Vercel needs a default export
+// Vercel's Express preset loads this file and needs a default export
 export default app
