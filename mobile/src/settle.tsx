@@ -1,0 +1,53 @@
+import { useState } from 'react'
+import { ScrollView, TextInput, View } from 'react-native'
+import { useNavigation } from '@react-navigation/native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import Svg, { Circle, Path } from 'react-native-svg'
+import { dayLong, dayShort, first, minor, money, today, uuid } from './logic'
+import { Ask, Avatar, Button, Calendar, Card, Choices, Empty, Head, Icon, Link, Page, Round, Row, Say, Sheet, State, T, useAction, useApp, useLoad } from './ui'
+import { Payment as P, WAYS } from './types'
+
+// a note that money changed hands somewhere else. Works for "I paid" and "they paid me"
+export function Record({ route }: any) {
+  const { from, to, amount, currency, group } = route.params, { api, me, c, toast } = useApp(), nav = useNavigation<any>(), i = useSafeAreaInsets(), a = useAction(), [id] = useState(uuid), [part, setPart] = useState(false), [v, setV] = useState(String(amount / 100)), [how, setHow] = useState('upi'), [day, setDay] = useState(today()), [cal, setCal] = useState(false)
+  const paying = from.id === me.id, other = paying ? to : from, who = first(other.name), n = part ? minor(v) : amount, ok = n > 0 && n <= amount, rest = amount - n
+  const save = () => a.run(async () => {
+    if (!ok) throw new Error(`Enter an amount up to ${money(amount, currency)}`)
+    const p = await api<P>('/payments', 'POST', { request_id: id, group_id: group?.id ?? null, from_user: from.id, to_user: to.id, amount: n, currency, method: how, paid_on: day })
+    if (rest) { nav.goBack(); toast(`${money(n, currency)} recorded, ${money(rest, currency)} still open`) } else nav.replace('Done', { who, amount: n, currency, paying, waiting: p.status === 'waiting', group })
+  })
+  return <View style={{ flex: 1, backgroundColor: c.head }}><View style={{ position: 'absolute', left: 0, right: 0, bottom: 90, height: 160 }} pointerEvents="none"><Svg width="100%" height={160} viewBox="0 0 390 160" preserveAspectRatio="none" fill="none"><Path d="M-40 70C60 20 140 40 200 90S340 150 440 70" stroke="#59b2ff" strokeWidth={44} /></Svg></View>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingTop: i.top + 12, paddingHorizontal: 16, paddingBottom: Math.max(i.bottom, 16) + 8, gap: 24 }}>
+      <Head white title="Record payment" />
+      <View style={{ backgroundColor: c.card, borderRadius: 28, padding: 18, paddingTop: 22 }}>
+        <View style={{ alignItems: 'center', gap: 2 }}><Avatar p={other} s={60} />{part ? <TextInput autoFocus accessibilityLabel="Amount" inputMode="decimal" value={v} onChangeText={x => { setV(x.replace(/[^\d.]/g, '')); a.setError('') }} style={{ marginTop: 8, width: 220, borderBottomWidth: 2, borderBottomColor: a.error && !ok ? c.bad : c.act, textAlign: 'center', color: c.ink, fontFamily: 'Inter_700Bold', fontSize: 42, padding: 0 }} /> : <T w="bold" size={46} style={{ marginTop: 8 }}>{money(amount, currency)}</T>}<T size={15} tone="mute">{paying ? `You paid ${who}` : `${who} paid you`}</T><View style={{ paddingVertical: 10 }}><Link label={part ? 'Use the full amount' : paying ? 'I paid a different amount' : 'It was a different amount'} onPress={() => { setPart(!part); setV(String(amount / 100)); a.setError('') }} /></View></View>
+        <View style={{ borderTopWidth: 2, borderStyle: 'dashed', borderColor: c.field, marginVertical: 10, marginHorizontal: 6 }} /><View style={{ gap: 10 }}>
+          <T w="bold">{paying ? 'How did you pay?' : `How did ${who} pay?`}</T><Choices options={WAYS} value={how} onChange={setHow} />
+          {([['When', <Link key="d" label={day === today() ? 'Today' : dayShort(day)} onPress={() => setCal(true)} />], ['For', <T key="f" w="semi" size={15}>{group?.name || `You and ${who}`}</T>], ['After this', <T key="a" w="semi" size={15} tone={ok && !rest ? 'got' : 'link'}>{!ok ? 'Check the amount' : rest ? `${money(rest, currency)} still open` : 'Settled up'}</T>]] as const).map(([l, x]) => <View key={l} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 32 }}><T size={15} tone="mute">{l}</T>{x}</View>)}</View></View>
+      <View style={{ flex: 1 }} /><View style={{ gap: 12 }}>{a.error ? <Say kind="bad" text={a.error} /> : <View style={{ backgroundColor: c.head, borderRadius: 12, padding: 8 }}><T size={14} center style={{ color: '#dbe7ff' }}>This only keeps a note. {paying ? `${who} is asked to confirm it.` : 'No money moves here.'}</T></View>}<Button kind="white" label={a.error.startsWith('No internet') ? 'Try again' : ok ? `Record ${money(n, currency)}` : 'Record payment'} busy={a.busy} onPress={save} /></View>
+    </ScrollView>
+    <Sheet open={cal} onClose={() => setCal(false)} icon="cal" title={paying ? `When did you pay ${who}?` : `When did ${who} pay?`}><Calendar value={day} max={today()} onPick={setDay} /><Button label={`Use ${dayShort(day)}`} onPress={() => setCal(false)} /></Sheet>
+  </View>
+}
+export function Done({ route }: any) {
+  const { who, amount, currency, paying, waiting, group } = route.params, { c } = useApp(), nav = useNavigation<any>(), i = useSafeAreaInsets()
+  return <View style={{ flex: 1, backgroundColor: c.head, paddingTop: i.top, paddingBottom: Math.max(i.bottom, 16) + 8 }}><View style={{ flex: 1 }} accessibilityLabel="Two ribbons joined"><Svg width="100%" height="100%" viewBox="0 0 390 470" fill="none"><Path d="M100 250C60 130 170 90 290 118" stroke="#59b2ff" strokeWidth={50} strokeLinecap="round" /><Path d="M262 66L330 124L258 172Z" fill="#59b2ff" stroke="#59b2ff" strokeWidth={12} strokeLinejoin="round" /><Path d="M290 220C330 340 220 380 100 352" stroke="#2fdcab" strokeWidth={50} strokeLinecap="round" /><Path d="M128 404L60 346L132 298Z" fill="#2fdcab" stroke="#2fdcab" strokeWidth={12} strokeLinejoin="round" /><Circle cx={195} cy={235} r={46} fill="#ffffff" /><Path d="M174 236l15 15l28-31" stroke="#0b3f9f" strokeWidth={9} strokeLinecap="round" strokeLinejoin="round" /></Svg></View>
+    <View style={{ paddingHorizontal: 24, gap: 10, marginBottom: 24 }}><T w="bold" size={34} tone="white" center>You and {who} are settled up</T><T size={17} center style={{ color: '#dbe7ff' }}>{money(amount, currency)} {paying ? `to ${who}` : `from ${who}`} is recorded{group ? ` in ${group.name}` : ''}.{waiting ? ` ${who} has been asked to confirm.` : ''}</T></View>
+    <View style={{ paddingHorizontal: 20 }}><Button kind="white" label="Done" onPress={() => nav.goBack()} /></View></View>
+}
+
+export function Payment({ route }: any) {
+  const { id } = route.params, { api, me, c, toast } = useApp(), nav = useNavigation<any>(), q = useLoad<P>(`/payments/${id}`), p = q.data, a = useAction(), [panel, setPanel] = useState('')
+  if (!p) return <Page head={<Head title="Payment" />}>{/not found/i.test(q.error) ? <Empty icon="bin" title="This is not here any more" text="The payment was deleted."><Button label="See Activity" onPress={() => nav.navigate('Tabs', { screen: 'Activity' })} /></Empty> : <State q={q} bones={2} />}</Page>
+  const from = { id: p.from_user, name: p.from_name }, to = { id: p.to_user, name: p.to_name }, gotIt = p.to_user === me.id, paid = p.from_user === me.id, F = paid ? 'You' : first(p.from_name), O = gotIt ? 'you' : first(p.to_name), amt = money(p.amount, p.currency)
+  const answer = (x: string) => a.run(async () => { q.put(await api(`/payments/${id}/${x}`, 'POST')); setPanel('') })
+  const [kind, icon, text] = p.status === 'waiting' ? gotIt ? ['warn', 'clock', `${F} recorded this. Check that you have the money before you answer.`] : ['warn', 'clock', `Waiting for ${first(p.to_name)} to confirm.`] : p.status === 'confirmed' ? ['good', 'check', p.decided_at ? gotIt ? `You confirmed this. ${F} has been told.` : `${first(p.to_name)} has the money.` : gotIt ? 'You recorded this yourself.' : 'This counts.'] : ['bad', 'warn', gotIt ? 'You said this has not arrived. It does not count.' : `${first(p.to_name)} says this has not arrived. ${paid ? 'You owe it again.' : 'It does not count.'}`]
+  return <Page refresh={{ busy: q.busy, go: q.reload }} head={<Head title={p.status === 'waiting' && gotIt ? `Did ${amt} arrive?` : 'Payment'} sub={p.group_name || 'No group'} right={(paid || gotIt) && p.status !== 'waiting' ? <Round n="bin" label="Delete payment" color={c.bad} onPress={() => setPanel('delete')} /> : undefined} />}
+    dock={p.status === 'waiting' ? gotIt ? <><Say kind="bad" text={a.error} /><Button label="Yes, I got it" busy={a.busy} onPress={() => answer('confirm')} /><Button kind="text" label="No, it has not arrived" onPress={() => setPanel('no')} /></> : paid ? <Button kind="alt" label="Take it back" onPress={() => setPanel('delete')} /> : undefined : p.status === 'refused' ? gotIt ? <><Say kind="bad" text={a.error} /><Button kind="alt" label="It arrived after all" busy={a.busy} onPress={() => answer('confirm')} /></> : paid ? <Button label={p.group_id ? `Open ${p.group_name}` : `Open ${first(p.to_name)}`} onPress={() => p.group_id ? nav.navigate('Group', { id: p.group_id, name: p.group_name }) : nav.navigate('Friend', to)} /> : undefined : undefined}>
+    <Card style={{ padding: 22, alignItems: 'center', gap: 4 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Avatar p={from} s={54} /><Icon n="go" s={28} w={3} color={c.link} /><Avatar p={to} s={54} /></View><T w="bold" size={40} style={{ marginTop: 10 }}>{amt}</T><T>{F} paid {O}</T></Card>
+    <Say kind={kind as any} icon={icon as any} text={text} />
+    <Card>{([['How', WAYS.find(w => w.k === p.method)!.label], ['When', dayLong(p.paid_on)], ['Recorded by', p.created_by === me.id ? 'You' : first(p.created_by === p.from_user ? p.from_name : p.to_name)]]).map(([l, v], i) => <Row key={l} last={i === 2} title={<T tone="mute">{l}</T>} end={<T w="semi">{v}</T>} />)}</Card>
+    <Ask open={panel === 'no'} onClose={() => setPanel('')} icon="warn" title={`We will tell ${F}`} text={`${F} sees that ${amt} did not arrive and can check it. ${F} will owe you ${amt} again.`} yes={`Tell ${F}`} no="Go back" go={async () => { q.put(await api(`/payments/${id}/refuse`, 'POST')); setPanel('') }} />
+    <Ask open={panel === 'delete'} onClose={() => setPanel('')} icon="bin" bad title={p.status === 'waiting' ? 'Take this payment back?' : 'Delete this payment?'} text={p.status === 'refused' ? 'It does not count anyway. This only removes it from the list.' : `${paid ? 'You' : F} will owe ${paid ? first(p.to_name) : 'you'} ${amt} again. ${paid ? first(p.to_name) : F} is told.`} yes={p.status === 'waiting' ? 'Take it back' : 'Delete payment'} no="Keep it" go={async () => { await api(`/payments/${id}`, 'DELETE'); setPanel(''); nav.goBack(); toast('Payment removed') }} />
+  </Page>
+}

@@ -1,0 +1,16 @@
+// the web page behind an expense link, for people without the app
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+const money = (n, c) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: c }).format(n / 100)
+const APP = 'https://github.com/gbhanu1998-dotcom/smartsplit/releases/latest'
+const shell = (title, head, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#0b3f9f"><title>${title}</title>${head}<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#0b1f44;font:16px/1.5 Inter,system-ui,sans-serif}header{background:#0b3f9f;color:#fff;height:190px;padding:32px 20px;overflow:hidden;position:relative}header b{font-size:20px;position:relative}header svg{position:absolute;right:0;top:0}
+main{max-width:440px;margin:-96px auto 0;padding:0 16px 32px;position:relative}.slip{background:#fff;border-radius:24px;padding:20px 18px}h1{margin:0;font-size:22px;line-height:1.3}.mute{color:#52607a;font-size:15px;margin:2px 0}.total{font-size:40px;font-weight:700;letter-spacing:-1px;line-height:1.2;margin-top:12px}
+ul{list-style:none;margin:14px 0 0;padding:10px 0 0;border-top:2px dashed #b4c0d4}li{display:flex;justify-content:space-between;padding:8px 0;font-weight:600}a.b{display:flex;align-items:center;justify-content:center;min-height:54px;border-radius:16px;background:#2563eb;color:#fff;font-weight:600;text-decoration:none;margin-top:12px}a.t{background:none;color:#1d4ed8}</style></head><body><header><svg aria-hidden="true" width="220" height="190" viewBox="0 0 220 190" fill="none" stroke-width="30"><path d="M240 -20C150 -30 110 20 140 70S230 120 240 190" stroke="#59b2ff"/><path d="M90 -30C80 50 130 110 180 140S240 190 250 240" stroke="#27d9a7"/></svg><b>${body.top}</b></header><main>${body.main}</main></body></html>`
+
+export function linkPage(e, token) {
+  if (!e) return { status: 404, html: shell('SmartSplit', '', { top: 'SmartSplit', main: `<div class="slip"><h1>This expense was removed</h1><p class="mute">Ask the person who sent the link for a new one.</p></div><a class="b" href="${APP}">Get SmartSplit</a>` }) }
+  const payers = e.people.filter(p => p.paid), by = payers.map(p => esc(p.name)).join(' and '), total = money(e.amount, e.currency), n = e.people.filter(p => p.share).length
+  const date = new Date(e.spent_on).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const head = `<meta property="og:title" content="${esc(e.description)}, ${total}"><meta property="og:description" content="Paid by ${by}, split by ${n} on SmartSplit"><meta property="og:type" content="website">`
+  return { status: 200, html: shell(esc(e.description), head, { top: 'Someone shared an expense', main: `<div class="slip"><h1>${esc(e.description)}</h1><p class="mute">${date}${e.group_name ? ', ' + esc(e.group_name) : ''}</p><div class="total">${total}</div><p class="mute">${by} paid</p><ul>${e.people.filter(p => p.share).map(p => `<li><span>${esc(p.name)}</span><span>${money(p.share, e.currency)}</span></li>`).join('')}</ul></div><a class="b" href="smartsplit://b/${esc(token)}">Open in SmartSplit</a><a class="b t" href="${APP}">Get SmartSplit, it is free</a>` }) }
+}
