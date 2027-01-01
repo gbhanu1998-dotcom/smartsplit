@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes, randomInt, createHash, timingSafeEqual } from 'node:crypto'
 import { Bad, need, googleClaims, split, debts, apportion, nextDate } from './logic.mjs'
+import logo from './logo.mjs'
 
 // bigint and SUM() come back as strings by default; every amount here is far below 2^53
 pg.types.setTypeParser(20, Number); pg.types.setTypeParser(1700, Number)
@@ -249,7 +250,8 @@ export const mailer = {
     await nodemailer.createTransport({ service: 'gmail', auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } })
       .sendMail({ from: `SmartSplit <${process.env.SMTP_USER}>`, to, subject: `Your SmartSplit security code: ${code}`,
         text: `Use this code to sign in to SmartSplit: ${code}\n\nThis code expires in 10 minutes. If you did not request it, you can safely ignore this email.`,
-        html: `<div style="font-family:Inter,Arial,sans-serif;font-size:16px;line-height:1.5;color:#111111;max-width:480px;padding:24px"><p>Use this code to sign in to <b>SmartSplit</b>:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px">${code}</p><p>This code expires in 10 minutes. If you did not request it, you can safely ignore this email.</p></div>` })
+        html: `<div style="font-family:Inter,Arial,sans-serif;font-size:16px;line-height:1.5;color:#111111;max-width:480px;padding:24px"><img src="cid:logo" width="56" height="56" alt="SmartSplit" style="border-radius:12px"><p>Use this code to sign in to <b>SmartSplit</b>:</p><p style="font-size:32px;font-weight:700;letter-spacing:6px">${code}</p><p>This code expires in 10 minutes. If you did not request it, you can safely ignore this email.</p></div>`,
+        attachments: [{ filename: 'smartsplit.png', content: logo, encoding: 'base64', cid: 'logo' }] })
   },
 }
 const profile = id => one('SELECT id,name,email,phone,upi,currency FROM users WHERE id=?', id)
