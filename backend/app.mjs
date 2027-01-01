@@ -548,3 +548,6 @@ app.use((e, req, res, next) => {
   if (status >= 500 && !(e instanceof Bad)) console.error(e)
   res.status(status).json({ error: e instanceof Bad ? e.message : e.type === 'entity.too.large' ? 'That photo is too large' : status < 500 ? 'Bad request' : 'Something went wrong' })
 })
+
+// The Express preset on Vercel needs a default export
+export default app
