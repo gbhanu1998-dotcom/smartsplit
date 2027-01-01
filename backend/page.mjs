@@ -1,4 +1,4 @@
-// the web page behind an expense link, for people without the app
+// the web pages: what the app is, privacy, and one shared expense for people without the app
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const money = (n, c) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: c }).format(n / 100)
 const APP = 'https://github.com/gbhanu1998-dotcom/smartsplit/releases/latest'
@@ -14,3 +14,13 @@ export function linkPage(e, token) {
   const head = `<meta property="og:title" content="${esc(e.description)}, ${total}"><meta property="og:description" content="Paid by ${by}, split by ${n} on SmartSplit"><meta property="og:type" content="website">`
   return { status: 200, html: shell(esc(e.description), head, { top: 'Someone shared an expense', main: `<div class="slip"><h1>${esc(e.description)}</h1><p class="mute">${date}${e.group_name ? ', ' + esc(e.group_name) : ''}</p><div class="total">${total}</div><p class="mute">${by} paid</p><ul>${e.people.filter(p => p.share).map(p => `<li><span>${esc(p.name)}</span><span>${money(p.share, e.currency)}</span></li>`).join('')}</ul></div><a class="b" href="smartsplit://b/${esc(token)}">Open in SmartSplit</a><a class="b t" href="${APP}">Get SmartSplit, it is free</a>` }) }
 }
+
+const slip = (h, t) => `<h1${h === 'SmartSplit' ? '' : ' style="font-size:18px;margin-top:16px"'}>${h}</h1><p class="mute">${t}</p>`
+export const homePage = { status: 200, html: shell('SmartSplit', '', { top: 'SmartSplit', main: `<div class="slip">${slip('SmartSplit', 'Split trips, rent and dinners with friends. See who owes whom, and record it when someone pays. Free, with no ads.')}${slip('Signing in', 'Use a code sent to your email, or your Google account. From Google we receive your name and email address. We see nothing else in your Google account.')}</div><a class="b" href="${APP}">Get SmartSplit for Android</a><a class="b t" href="/privacy">Privacy</a>` }) }
+export const privacyPage = { status: 200, html: shell('SmartSplit privacy', '', { top: 'Privacy', main: `<div class="slip">${[
+  ['What we keep', 'Your name, email, optional mobile number, and the groups, expenses, payments, notes and receipt photos you add. If you sign in with Google, we receive your name, email address and Google account number, and nothing else from your account.'],
+  ['What we use it for', 'To sign you in, to work out who owes whom, and to tell you about changes. Nothing is sold, and nothing is used for ads.'],
+  ['Who can see it', 'People you share a group or an expense with see your name and email. Anyone with an expense link sees that one expense, with first names only.'],
+  ['Where it is kept', 'On the servers of Vercel and Neon, which run SmartSplit for us. Google delivers sign-in emails and phone notifications.'],
+  ['Deleting it', 'Open Profile, then Delete account. Your name, email and mobile number are removed at once. Past expenses stay for the other people in them, under “Deleted user”.'],
+  ['Questions', 'Write to <a href="mailto:smartsplit.app.mail@gmail.com">smartsplit.app.mail@gmail.com</a>. Last changed on 1 January 2027.']].map(([h, t]) => slip(h, t)).join('')}</div><a class="b t" href="/">About SmartSplit</a>` }) }

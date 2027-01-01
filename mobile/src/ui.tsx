@@ -49,9 +49,9 @@ export function useAction() {
 }
 
 // ---- words and pictures
-export function T({ children, style, w = 'regular', size = 16, tone, center, lines }: { children: ReactNode; style?: any; w?: keyof typeof FONT; size?: number; tone?: keyof typeof light | 'white'; center?: boolean; lines?: number }) {
+export function T({ children, style, w = 'regular', size = 16, tone, center, lines, fit }: { children: ReactNode; style?: any; w?: keyof typeof FONT; size?: number; tone?: keyof typeof light | 'white'; center?: boolean; lines?: number; fit?: boolean }) {
   const { c } = useApp()
-  return <Text numberOfLines={lines} style={[{ color: tone === 'white' ? '#ffffff' : c[tone || 'ink'], fontFamily: FONT[w], fontSize: size, lineHeight: Math.round(size * (size > 24 ? 1.2 : 1.35)), letterSpacing: size > 24 ? -size * 0.025 : 0, ...(center && { textAlign: 'center' }) }, style]}>{children}</Text>
+  return <Text numberOfLines={fit ? 1 : lines} adjustsFontSizeToFit={fit} style={[{ color: tone === 'white' ? '#ffffff' : c[tone || 'ink'], fontFamily: FONT[w], fontSize: size, lineHeight: Math.round(size * (size > 24 ? 1.2 : 1.35)), letterSpacing: size > 24 ? -size * 0.025 : 0, ...(center && { textAlign: 'center' }) }, style]}>{children}</Text>
 }
 export const H = ({ children, end }: { children: ReactNode; end?: ReactNode }) => <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 6, marginHorizontal: 2, marginBottom: -2, gap: 12 }}><Text accessibilityRole="header" style={{ flexShrink: 1 }}><T w="bold" size={17}>{children}</T></Text>{typeof end === 'string' ? <T size={14} tone="mute">{end}</T> : end}</View>
 export function Icon({ n, s = 22, color, w = 2 }: { n: IconName; s?: number; color?: string; w?: number }) {
@@ -84,7 +84,7 @@ export const Card = ({ children, style }: { children: ReactNode; style?: any }) 
 export function Row({ start, title, sub, end, onPress, last, label }: { start?: ReactNode; title: ReactNode; sub?: ReactNode; end?: ReactNode; onPress?: () => void; last?: boolean; label?: string }) {
   const { c } = useApp()
   const box = { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 10, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line } as const
-  const body = <>{start}<View style={{ flex: 1, minWidth: 0 }}>{typeof title === 'string' ? <T w="semi">{title}</T> : title}{sub ? typeof sub === 'string' ? <T size={13} tone="mute" style={{ marginTop: 2 }}>{sub}</T> : sub : null}</View>{end === undefined && onPress ? <Icon n="go" s={20} color={c.off} /> : end}</>
+  const body = <>{start}<View style={{ flex: 1, minWidth: 0 }}>{typeof title === 'string' ? <T w="semi" lines={2}>{title}</T> : title}{sub ? typeof sub === 'string' ? <T size={13} tone="mute" lines={3} style={{ marginTop: 2 }}>{sub}</T> : sub : null}</View>{end === undefined && onPress ? <Icon n="go" s={20} color={c.off} /> : end}</>
   // a row with nothing to open is a plain box: as an off button it would mark the fields inside it as off too
   if (!onPress) return <View style={box}>{body}</View>
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={({ pressed }) => ({ ...box, opacity: pressed ? 0.6 : 1 })}>{body}</Pressable>
@@ -94,7 +94,7 @@ export function Head({ title, sub, back = true, right, onBack, white }: { title:
   const nav = useNavigation<any>(), tone = white ? 'white' as const : undefined
   return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
     {back && <Round n="back" label="Back" white={white} onPress={onBack || (() => nav.canGoBack() ? nav.goBack() : nav.navigate('Tabs'))} />}
-    <View style={{ flex: 1 }}><Text accessibilityRole="header"><T w="bold" size={back ? 20 : 30} tone={tone}>{title}</T></Text>{sub ? <T size={14} tone={tone || 'mute'}>{sub}</T> : null}</View>{right}
+    <View style={{ flex: 1 }}><Text accessibilityRole="header" numberOfLines={2}><T w="bold" size={back ? 20 : 30} tone={tone}>{title}</T></Text>{sub ? <T size={14} tone={tone || 'mute'} lines={2}>{sub}</T> : null}</View>{right}
   </View>
 }
 // a plain page: header, scrolling body, and a dock for the one main action
@@ -116,6 +116,7 @@ export function Cover({ color, height, art, top, children, dock, tab, refresh }:
       <View style={{ height: height + i.top, overflow: 'hidden' }}><View style={[StyleSheet.absoluteFill, { top: i.top }]} pointerEvents="none">{art}</View><View style={{ paddingTop: i.top + 12, paddingHorizontal: 16 }}>{top}</View></View>
       <View style={{ flexGrow: 1, backgroundColor: c.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 16, paddingTop: 20, paddingBottom: dock || tab ? 24 : i.bottom + 24, gap: 12 }}>{children}</View>
     </ScrollView>
+    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: i.top, backgroundColor: color }} pointerEvents="none" />
     {dock && <Dock>{dock}</Dock>}
   </KeyboardAvoidingView>
 }

@@ -10,7 +10,12 @@ import { useDraft } from './draft'
 import { AskPush } from './push'
 
 export const useHome = () => useLoad<HomeData>('/home', true)
-export const sayOverall = (d?: HomeData) => { if (!d) return ''; const o = overall(d.totals); return !o ? 'You are all settled up' : `Overall, ${[o.owe && `you owe ${o.owe}`, o.owed && `you are owed ${o.owed}`].filter(Boolean).join(', ')}` }
+export const sayOverall = (d?: HomeData, only?: string) => {
+  if (!d) return ''
+  if (!d.totals.length) return 'You are all settled up'
+  const t = only ? d.totals.filter(x => x.currency === only) : d.totals, o = overall(t)
+  return o ? `Overall, ${[o.owe && `you owe ${o.owe}`, o.owed && `you are owed ${o.owed}`].filter(Boolean).join(', ')}` : t.length ? 'Overall, it evens out' : `Nothing open in ${only}`
+}
 
 function Ribbons({ owe, owed }: { owe: number; owed: number }) {
   const { width } = useWindowDimensions(), k = width / 390, cur = useApp().me.currency, w = (v: number, o: number) => v ? Math.max(42, 58 * Math.sqrt(v / Math.max(v, o))) : 42, wp = w(owe, owed), wg = w(owed, owe)
@@ -27,7 +32,7 @@ export function Arrived({ w }: { w: Waiting }) {
 }
 
 export function Home() {
-  const { me, c } = useApp(), nav = useNavigation<any>(), q = useHome(), d = q.data
+  const { me, c } = useApp(), nav = useNavigation<any>(), q = useHome(), d = q.data, { width } = useWindowDimensions()
   const main = d?.totals.find(t => t.currency === me.currency) || { owe: 0, owed: 0 }, others = d?.totals.filter(t => t.currency !== me.currency) || []
   const people = (d?.people || []).map(p => ({ ...p, nets: addNets(p.parts) })), owe = people.filter(p => p.nets.some(n => n.net < 0)), owed = people.filter(p => p.nets.some(n => n.net > 0))
   const where = (p: typeof people[0], sign: number) => [...new Set(p.parts.filter(x => x.net * sign > 0).map(x => d!.groups.find(g => g.id === x.group_id)?.name || 'No group'))].join(', ')
@@ -38,12 +43,12 @@ export function Home() {
     <Card><Row start={<Tile n="plane" />} title="A group" sub="Trip, flat, office lunch" onPress={() => nav.navigate('NewGroup')} /><Row start={<Tile n="addp" />} title="One person" sub="Just the two of you" onPress={() => nav.navigate('AddFriend')} /><Row last start={<Tile n="code" />} title="I have a code" sub="Join a group a friend made" onPress={() => nav.navigate('JoinGroup')} /></Card>
     <H>What the ribbons mean</H><View style={{ flexDirection: 'row', gap: 10 }}>{([['out2', 'Blue goes out', 'Money you owe', c.link, c.tint], ['in2', 'Green comes in', 'Money owed to you', c.got, c.gotbg]] as const).map(([i, a, b, fg, bg]) => <View key={a} style={{ flex: 1, borderRadius: 18, backgroundColor: bg, padding: 14, gap: 4 }}><Icon n={i} color={fg} w={2.5} /><T w="bold" style={{ color: fg }}>{a}</T><T size={14}>{b}</T></View>)}</View>
   </Cover>
-  return <Cover tab color={c.head} height={290} refresh={q.reload} art={settled ? <Clear /> : d ? <Ribbons owe={main.owe} owed={main.owed} /> : null} top={<View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}><View style={{ flex: 1 }}><T w="bold" size={24} tone="white">Hi {first(me.name)}</T><T style={{ color: '#dbe7ff' }}>{d ? sayOverall(d) : q.error ? 'Could not get your balances' : 'Getting your latest balances'}</T></View><Round n="addp" label="Add a friend" white onPress={() => nav.navigate('AddFriend')} /></View>}>
+  return <Cover tab color={c.head} height={290} refresh={q.reload} art={settled ? <Clear /> : d ? <Ribbons owe={main.owe} owed={main.owed} /> : null} top={<View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}><View style={{ flex: 1 }}><T w="bold" size={24} tone="white">Hi {first(me.name)}</T><T style={{ color: '#dbe7ff' }}>{d ? sayOverall(d, me.currency) : q.error ? 'Could not get your balances' : 'Getting your latest balances'}</T></View><Round n="addp" label="Add a friend" white onPress={() => nav.navigate('AddFriend')} /></View>}>
     <State q={q} />
     {d && <>
       {d.waiting.map(w => <Arrived key={w.id} w={w} />)}
       {others.length > 0 && <Card style={{ paddingVertical: 12, gap: 6 }}><T w="semi" size={14} tone="mute">In other currencies</T>{others.map(t => <View key={t.currency} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>{t.owe ? <T w="semi" tone="link">You owe {money(t.owe, t.currency)}</T> : <View />}{t.owed ? <T w="semi" tone="got">You are owed {money(t.owed, t.currency)}</T> : null}</View>)}</Card>}
-      {owe.length > 0 && <><H end={owe.length === 1 ? '1 person' : owe.length + ' people'}>Who you owe</H><Card>{owe.map((p, i) => <Row key={p.id} last={i === owe.length - 1} start={<Avatar p={p} />} title={p.name} sub={<View><T size={13} tone="mute">{where(p, -1)}</T>{p.nets.filter(n => n.net < 0).map(n => <T key={n.currency} w="bold" size={17} tone="link">{money(-n.net, n.currency)}</T>)}</View>} onPress={() => nav.navigate('Friend', { id: p.id, name: p.name })} end={<Button small label="Record payment" onPress={() => pay(p)} />} />)}</Card></>}
+      {owe.length > 0 && <><H end={owe.length === 1 ? '1 person' : owe.length + ' people'}>Who you owe</H><Card>{owe.map((p, i) => <Row key={p.id} last={i === owe.length - 1} start={<Avatar p={p} />} title={p.name} sub={<View><T size={13} tone="mute" lines={2}>{where(p, -1)}</T>{p.nets.filter(n => n.net < 0).map(n => <T key={n.currency} w="bold" size={17} fit tone="link">{money(-n.net, n.currency)}</T>)}</View>} onPress={() => nav.navigate('Friend', { id: p.id, name: p.name })} end={<Button small label={width < 385 ? 'Record' : 'Record payment'} onPress={() => pay(p)} />} />)}</Card></>}
       {owed.length > 0 && <><H end={owed.length === 1 ? '1 person' : owed.length + ' people'}>Who owes you</H><Card>{owed.map((p, i) => <Row key={p.id} last={i === owed.length - 1} start={<Avatar p={p} />} title={p.name} sub={where(p, 1)} onPress={() => nav.navigate('Friend', { id: p.id, name: p.name })} end={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><View>{p.nets.filter(n => n.net > 0).map(n => <T key={n.currency} w="bold" size={17} tone="got">{money(n.net, n.currency)}</T>)}</View><Go /></View>} />)}</Card></>}
       {settled && <T size={15} tone="mute">Tap + when you next pay for something together.</T>}
       <Card><Row last start={<Tile n="people" s={40} />} title="All friends" sub={`${d.people.length} ${d.people.length === 1 ? 'friend' : 'friends'}, ${people.filter(p => !p.nets.length).length} settled up`} onPress={() => nav.navigate('Friends')} /></Card>

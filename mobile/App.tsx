@@ -40,6 +40,8 @@ const Tabs = () => <Tab.Navigator tabBar={p => <Bar {...p} />} screenOptions={{ 
 const PAGES = { Friends, Friend, AddFriend, NewGroup, JoinGroup, Group, Balances, Totals, GroupSearch, GroupSettings, GroupEdit, AddPeople, UsualSplit, Amount, PickPeople, Details, Payers, Split, Expense, Photo, Shared, Record, Done, Payment, Alerts, Spending, Repeating, Help, Privacy }
 
 // smartsplit://b/<token>, https://.../b/<token>, or a path from a notification such as /expense/12
+// these pages are blue at the top, so the clock and battery must be white
+const BLUE = ['Home', 'Group', 'Amount', 'Record', 'Done']
 export function goTo(url: string) {
   const t = /\/b\/([\w-]{22})/.exec(url)?.[1], [, kind, id] = /^\/(expense|payment|group|friend)\/(\d+)$/.exec(url) || []
   if (t) nav.navigate('Shared', { token: t }); else if (kind) nav.navigate({ expense: 'Expense', payment: 'Payment', group: 'Group', friend: 'Friend' }[kind]!, { id: Number(id), name: '' })
@@ -60,6 +62,7 @@ export default function App() {
     if (saved) { const s = JSON.parse(saved); token.current = s.token; setMe({ muted: [], ...s.user }); register(api).catch(() => {}) }
   })().catch(() => {}).finally(() => setReady(true)) }, [])
   // a link or a tapped notification can arrive before the pages are up, or before login: it waits
+  const [page, setPage] = useState('Home')
   const go = useCallback((u: string) => { if (nav.isReady()) goTo(u); else waiting.current = u }, [])
   useEffect(() => { Linking.getInitialURL().then(u => u && go(u)).catch(() => {}); const s = Linking.addEventListener('url', e => go(e.url)); return () => s.remove() }, [go])
   useTaps(go)
@@ -68,10 +71,10 @@ export default function App() {
   const value = { api, base: BASE, me: me!, c, isDark, signOut, setMe: (u: User) => { setMe(u); store(u) }, setDark: (v: boolean) => { setIsDark(v); AsyncStorage.setItem('theme', v ? 'dark' : 'light') }, toast: (text: string, label?: string, run?: () => void) => setToast({ text, label, go: run }) }
   const signedIn = async (tk: string, user: User) => { token.current = tk; setNotice(''); await store(user); setMe(user); register(api).catch(() => {}) }
   return <SafeAreaProvider><Ctx.Provider value={value}>
-    <StatusBar style={isDark ? 'light' : 'auto'} />
+    <StatusBar style={isDark || (!old && (!me || BLUE.includes(page))) ? 'light' : 'dark'} />
     {old ? <Page head={null}><View style={{ height: 120 }} /><Empty icon="down" title="Update SmartSplit" text="This version no longer works. The update takes about a minute."><Button label="Update now" onPress={() => Linking.openURL('https://github.com/gbhanu1998-dotcom/smartsplit/releases/latest')} /></Empty></Page>
       : !me ? <Login onDone={signedIn} notice={waiting.current.includes('/b/') ? 'Log in to open the shared expense. We take you straight there.' : notice} />
-      : <DraftProvider key={me.id}><NavigationContainer ref={nav} onReady={() => { if (waiting.current) { const u = waiting.current; waiting.current = ''; goTo(u) } }} theme={{ ...base, colors: { ...base.colors, primary: c.link, background: c.bg, card: c.card, text: c.ink, border: c.line } }}>
+      : <DraftProvider key={me.id}><NavigationContainer ref={nav} onStateChange={() => setPage(nav.getCurrentRoute()?.name || 'Home')} onReady={() => { if (waiting.current) { const u = waiting.current; waiting.current = ''; goTo(u) } }} theme={{ ...base, colors: { ...base.colors, primary: c.link, background: c.bg, card: c.card, text: c.ink, border: c.line } }}>
         <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}><Stack.Screen name="Tabs" component={Tabs} />{Object.entries(PAGES).map(([name, C]) => <Stack.Screen key={name} name={name} component={C as any} options={name === 'Amount' || name === 'Done' ? { animation: 'slide_from_bottom' } : undefined} />)}</Stack.Navigator>
       </NavigationContainer></DraftProvider>}
     {t && <Toast t={t} onDone={() => setToast(null)} />}
