@@ -32,15 +32,21 @@ def other_app(why):
     if 'com.smartsplit.app' in top: raise Exception(why + ' did not open')
     shot('phone-' + why.replace(' ', '-')); sh('input keyevent 4'); time.sleep(1.5)
 def google(): tap('Continue with Google'); other_app('google'); look('was not finished')
+def code(): return json.loads(urllib.request.urlopen('http://127.0.0.1:3222/_code/bhanu@gmail.com').read())
 def login():
-    write('you@gmail.com', 'bhanu@gmail.com'); tap('Continue'); look('Check your email'); code = json.loads(urllib.request.urlopen('http://127.0.0.1:3222/_code/bhanu@gmail.com').read()); time.sleep(2); sh('input text ' + code)
-    try: look('Who you owe', 12)
-    except Exception: print('the code did not land by itself, tapping the boxes first', flush=True); sh('input tap 200 1180'); time.sleep(1); shot('code-tapped'); sh('input text ' + code); look('Who you owe', 20)
+    old = code(); write('you@gmail.com', 'bhanu@gmail.com'); tap('Continue')
+    for _ in range(20):
+        if code() != old: break
+        time.sleep(1)
+    time.sleep(4); shot('code') # this page counts down every second, and uiautomator cannot read a page that never rests
+    sh('input text ' + code()); look('Who you owe', 30)
 def add():
     tap('Add an expense'); [tap(k) for k in '450']; tap('Who with?'); tap('Goa trip'); write('Dinner, cab, rent', 'Cab to the airport'); look('Category filled in'); shot('amount'); tap('Next'); look('Who shares it?')
-    tap('Photo'); tap('Choose from your photos'); other_app('photo picker'); look('Save expense'); tap('Save expense'); look('Cab to the airport added')
+    tap('Photo'); tap('Choose from your photos'); other_app('photo picker')
+    if [q for q in nodes() if q['t'] == 'Choose from your photos']: sh('input keyevent 4'); time.sleep(1)
+    look('Save expense'); tap('Save expense'); look('Cab to the airport added')
 def expense():
-    tap('Groups'); tap('Goa trip'); tap('Hotel, 2 nights'); look('You borrowed'); shot('expense'); write('Write a note', 'Yes it does'); tap('Send'); look('Yes it does')
+    start('-S'); look('Hi Bhanu', 25); tap('Groups'); tap('Goa trip'); tap('Hotel, 2 nights'); look('You borrowed'); shot('expense'); write('Write a note', 'Yes it does'); tap('Send'); look('Yes it does')
 def share(): tap('Share expense'); tap('Other apps'); other_app('share sheet')
 def copy(): sh('input keyevent 4') if not [q for q in nodes() if q['d'] == 'Share expense'] else None; tap('Share expense'); tap('Copy link'); look('opied')
 def settle(): start('-S'); look('Who you owe', 25); tap('Record'); look('How did you pay?'); shot('record'); tap('Record ₹'); look('settled up')
