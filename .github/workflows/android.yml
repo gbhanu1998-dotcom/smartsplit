@@ -33,8 +33,8 @@ jobs:
           java-version: 17
           cache: gradle
           cache-dependency-path: mobile/package-lock.json
-      # 3.0.0 was build 7, so the next is 3.0.1; change both numbers here when starting 3.1
-      - run: v=3.0.$((BUILD - 7)); echo "$v" > version.txt; echo "EXPO_PUBLIC_VERSION=$v" >> "$GITHUB_ENV"
+      # build 8 is 1.0.0; change both numbers here when starting 1.1
+      - run: v=1.0.$((BUILD - 8)); echo "$v" > version.txt; echo "EXPO_PUBLIC_VERSION=$v" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npx tsc --noEmit
       # notifications switch on once Firebase's file is saved as a private setting of this repo
