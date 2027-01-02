@@ -24,7 +24,7 @@ export function Profile() {
       <Row last start={<Tile n="moon" s={40} />} title="Dark theme" end={<Flip label="Dark theme" on={isDark} onChange={setDark} />} /></Card>
     <H>Help and account</H>
     <Card><Row start={<Tile n="note" s={40} />} title="Help" onPress={() => nav.navigate('Help')} /><Row start={<Tile n="lock" s={40} />} title="Privacy" sub="Who can see what" onPress={() => nav.navigate('Privacy')} /><Row start={<Tile n="out" s={40} />} title="Log out" onPress={() => setPanel('logout')} /><Row last start={<Tile n="bin" s={40} />} title="Delete account" onPress={() => { a.setError(''); setWord(''); setPanel('delete') }} /></Card>
-    <T size={14} tone="mute" center>SmartSplit {process.env.EXPO_PUBLIC_VERSION ?? '3.0'}</T>
+    <T size={14} tone="mute" center>SmartSplit {process.env.EXPO_PUBLIC_VERSION ?? '1.0'}</T>
     <Sheet open={panel === 'details'} onClose={() => setPanel('')} start={<Avatar p={me} s={52} />} title="Your details" text="Friends see your name on every expense.">
       <Field label="Name" value={name} onChangeText={v => { setName(v); a.setError('') }} maxLength={60} error={a.error.includes('name') ? a.error : ''} /><Field label="Mobile number" value={phone} onChangeText={v => { setPhone(v); a.setError('') }} placeholder="98765 43210" keyboardType="phone-pad" error={a.error.includes('mobile') ? a.error : ''} />
       {a.error && !/name|mobile/.test(a.error) ? <Say kind="bad" text={a.error} /> : null}<T size={14} tone="mute">Email: {me.email}. It is your login, so it cannot be changed here.</T><Button label="Save details" busy={a.busy} onPress={() => save({ name, phone }, 'Your details are saved')} /></Sheet>
